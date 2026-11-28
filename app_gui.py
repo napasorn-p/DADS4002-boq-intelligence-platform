@@ -1,149 +1,391 @@
-"""BOQ Intelligence Platform: desktop window for entering BOQ prices.
+"""BOQ Intelligence Platform: desktop window for pricing a BOQ ("Cozy minimal" design).
 
 Run on your own computer:  python app_gui.py
 (Needs MySQL with the team database and .env, as for main.py. Tkinter comes with
 Python on Windows and macOS.)
 
-Users create, edit and delete their own BOQ batches and lines here, either typed in
-line by line or uploaded from a CSV file. Price tables are only read (search and the
-reference price column), never changed. All database work is in boq_store.py.
+Two tabs:
+  กรอกข้อมูล   1) add materials by searching prices or uploading a CSV file,
+               2) your list: click a line to see every store's price and change the
+                  quantity; delete with undo. The total uses the cheapest price per line.
+  ผลวิเคราะห์  total, how many lines have a price, which store is cheaper more often,
+               store-by-store comparison and cost by category.
+
+Each list is one batch (user_input_batch) with its lines (user_input_line); every
+change is saved straight away. Price tables are only read. Database work is in
+boq_store.py (batches and lines) and boq_pricing.py (prices and the analysis).
 """
 
+import datetime
 import getpass
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
 
+import boq_pricing
 import boq_store
 from db import get_connection
 from logger import get_logger
 
 log = get_logger("app_gui")
 
+# Colours of the design (Cozy minimal).
+C = {
+    "bg": "#F4F5F7", "card": "#FFFFFF", "text": "#1E293B", "muted": "#526077",
+    "border": "#DDE1E7", "line": "#E9ECF0", "input": "#C9D1DC", "navy": "#1F3A5F",
+    "orange": "#C2410C", "orange_text": "#B4431B", "yellow": "#F2B705", "teal": "#0F766E",
+    "teal_bg": "#E6F4F1", "teal_border": "#99CFC6", "teal_dark": "#115E59", "soft": "#F6F7F9",
+    "soft2": "#F8FAFC", "seg": "#EEF1F5", "tab_off": "#475569", "none": "#94A3B8",
+    "cat": "#3B5B85", "danger_bg": "#FDECE6", "danger": "#B4431B",
+}
+PALETTE = ("#1F3A5F", "#C2410C", "#0F766E", "#7C3AED", "#A16207", "#475569", "#BE185D", "#0369A1")
+# Button looks: background, text, border, background when pressed.
+KINDS = {
+    "primary": (C["orange"], "#FFFFFF", C["orange"], "#9A3412"),
+    "navy": (C["navy"], "#FFFFFF", C["navy"], "#142A47"),
+    "outline": (C["card"], C["text"], C["input"], C["soft"]),
+    "accent": (C["card"], C["orange_text"], C["orange"], "#FFF4ED"),
+    "ghost": (C["card"], C["muted"], C["card"], C["soft"]),
+    "delete": (C["card"], C["muted"], C["card"], C["danger_bg"]),
+    "done": (C["card"], C["muted"], C["card"], C["card"]),
+    "tab_on": (C["navy"], "#FFFFFF", C["navy"], C["navy"]),
+    "tab_off": (C["card"], C["tab_off"], C["card"], C["seg"]),
+    "pill_on": (C["navy"], "#FFFFFF", C["navy"], C["navy"]),
+    "pill_off": (C["card"], C["tab_off"], C["input"], C["soft"]),
+    "seg_on": (C["card"], C["text"], C["card"], C["card"]),
+    "seg_off": (C["seg"], C["tab_off"], C["seg"], "#E2E7EE"),
+    "teal": (C["card"], C["teal_dark"], C["teal_border"], C["teal_bg"]),
+    "toast_x": (C["teal_bg"], C["teal_dark"], C["teal_bg"], "#D3ECE7"),
+}
 STATUS_TH = {"draft": "ร่าง", "validated": "ตรวจแล้ว", "has_error": "มีแถวผิด",
              "confirmed": "ยืนยันแล้ว"}
-METHOD_TH = {"manual": "กรอกเอง", "csv": "CSV"}
-THAI_FONTS = ("Tahoma", "Leelawadee UI", "Thonburi", "Sukhumvit Set", "Noto Sans Thai", "Loma")
+THAI_FONTS = ("IBM Plex Sans Thai", "Leelawadee UI", "Leelawadee", "Tahoma", "Noto Sans Thai",
+              "Thonburi", "Sukhumvit Set", "Loma")
+THAI_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.",
+               "ต.ค.", "พ.ย.", "ธ.ค.")
+SEARCH_LIMIT = 6
+FONT = {}  # filled in App._setup_fonts (fonts need a Tk window first)
 
 
-def money(value):
-    return "" if value is None else f"{value:,.2f}"
+# ---------- formatting ----------
+
+def baht(value, digits=2):
+    return "—" if value is None else f"฿{value:,.{digits}f}"
 
 
 def number(value):
     return "" if value is None else f"{value:,.2f}".rstrip("0").rstrip(".")
 
 
+def thai_date(day):
+    return "" if not day else f"{day.day} {THAI_MONTHS[day.month - 1]} {day.year + 543}"
+
+
+def thai_period(period):
+    """'2569-10' -> 'ต.ค. 2569'."""
+    try:
+        year, month = period.split("-")
+        return f"{THAI_MONTHS[int(month) - 1]} {year}"
+    except (AttributeError, ValueError, IndexError):
+        return period or ""
+
+
+# ---------- small widgets ----------
+
+class Btn(tk.Frame):
+    """A flat button with a 1px border (tk.Button cannot draw a coloured border)."""
+
+    def __init__(self, parent, text, command=None, kind="outline", font=None, padx=14, pady=5):
+        super().__init__(parent, bd=0, highlightthickness=0)
+        self.button = tk.Button(self, text=text, command=command, relief="flat", bd=0,
+                                cursor="hand2", padx=padx, pady=pady, highlightthickness=0,
+                                font=font or FONT["bold"])
+        self.button.pack(padx=1, pady=1, fill="both", expand=True)
+        self.set_kind(kind)
+
+    def set_kind(self, kind, enabled=True):
+        bg, fg, border, active = KINDS[kind]
+        self.configure(bg=border)
+        self.button.configure(bg=bg, fg=fg, activebackground=active, activeforeground=fg,
+                              disabledforeground=fg, state="normal" if enabled else "disabled",
+                              cursor="hand2" if enabled else "arrow")
+
+
+def card(parent, padding=24):
+    """White box with a light border. Returns the inner frame to put content in."""
+    outer = tk.Frame(parent, bg=C["border"])
+    inner = tk.Frame(outer, bg=C["card"], padx=padding, pady=padding)
+    inner.pack(padx=1, pady=1, fill="both", expand=True)
+    outer.pack(fill="x", pady=(0, 20))
+    return inner
+
+
+def label(parent, text="", font="base", fg="text", bg="card", **kwargs):
+    kwargs.setdefault("justify", "left")
+    kwargs.setdefault("anchor", "w")
+    return tk.Label(parent, text=text, font=FONT[font], fg=C.get(fg, fg), bg=C.get(bg, bg),
+                    **kwargs)
+
+
+def para(parent, text, font="base", fg="muted", bg="card", **kwargs):
+    """A label that wraps to the width it is given."""
+    widget = label(parent, text, font, fg, bg, **kwargs)
+    widget.bind("<Configure>", lambda e: widget.configure(wraplength=max(e.width - 4, 80)))
+    return widget
+
+
+def step_badge(parent, number_text):
+    canvas = tk.Canvas(parent, width=32, height=32, bg=C["card"], highlightthickness=0)
+    canvas.create_oval(1, 1, 31, 31, fill=C["yellow"], outline=C["yellow"])
+    canvas.create_text(16, 16, text=number_text, font=FONT["bold"], fill=C["text"])
+    return canvas
+
+
+def bar(parent, fraction, color, height=10, track=None, bg="card"):
+    holder = tk.Frame(parent, bg=track or C["line"], height=height)
+    holder.pack_propagate(False)
+    fill = tk.Frame(holder, bg=color)
+    fill.place(x=0, y=0, relheight=1, relwidth=max(0.0, min(1.0, float(fraction))))
+    return holder
+
+
+def dot(parent, color, bg="card", size=10):
+    box = tk.Frame(parent, bg=color, width=size, height=size)
+    box.pack_propagate(False)
+    return box
+
+
+def clear(frame):
+    for child in frame.winfo_children():
+        child.destroy()
+
+
+class ScrollPage(tk.Frame):
+    """A page that scrolls vertically; content is centred and at most max_width wide."""
+
+    def __init__(self, parent, max_width=1080):
+        super().__init__(parent, bg=C["bg"])
+        self.max_width = max_width
+        self.canvas = tk.Canvas(self, bg=C["bg"], highlightthickness=0, bd=0)
+        scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.body = tk.Frame(self.canvas, bg=C["bg"], pady=28)
+        self.window = self.canvas.create_window(0, 0, window=self.body, anchor="n")
+        self.body.bind("<Configure>", lambda _e: self._update_region())
+        self.canvas.bind("<Configure>", self._resize)
+
+    def _resize(self, event):
+        self.canvas.itemconfigure(self.window, width=min(event.width - 48, self.max_width))
+        self.canvas.coords(self.window, event.width / 2, 0)
+        self._update_region()
+
+    def _update_region(self):
+        height = max(self.body.winfo_reqheight(), self.canvas.winfo_height())
+        self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(), height))
+
+    def scroll(self, event):
+        if self.body.winfo_reqheight() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(int(-event.delta / 120) or (-1 if event.delta > 0 else 1),
+                                     "units")
+
+    def to_top(self):
+        self.canvas.yview_moveto(0)
+
+
+# ---------- the window ----------
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("BOQ Intelligence Platform - รายการ BOQ")
-        self.geometry("1280x760")
-        self.minsize(1000, 600)
+        self.title("BOQ Intelligence Platform - ประมาณราคา BOQ")
+        self.geometry("1200x860")
+        self.minsize(900, 600)
+        self.configure(bg=C["bg"])
         self._setup_fonts()
-        self.batch_id = None          # selected batch
-        self.line_id = None           # selected line (None = new line)
-        self.product_id = None        # product linked in the form
-        self._build_batches()
-        self._build_lines()
+        self.stores = []           # store names with retail prices
+        self.info = {}             # what the price data covers
+        self.batches = []
+        self.batch_id = None       # the list being edited
+        self.lines = []            # boq_pricing.priced_lines of that batch
+        self.open_line = None      # line_id shown expanded
+        self.filter = "all"
+        self.method = "search"
+        self.tab = "input"
+        self.removed = None        # last deleted line, for undo
+        self.toast_text = ""
+        self.show_all_pairs = False
+        self._search_job = None
+        self._build_header()
+        self.pages = {"input": ScrollPage(self), "insight": ScrollPage(self)}
+        self._build_input_page(self.pages["input"].body)
+        self.insight_body = self.pages["insight"].body
+        self.bind_all("<MouseWheel>", lambda e: self.pages[self.tab].scroll(e))
+        self.show_tab("input")
 
     # ---------- layout ----------
 
     def _setup_fonts(self):
         available = set(tkfont.families(self))
-        family = next((f for f in THAI_FONTS if f in available), None)
-        for name in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
-            named = tkfont.nametofont(name)
-            named.configure(size=11, **({"family": family} if family else {}))
+        family = next((f for f in THAI_FONTS if f in available), "TkDefaultFont")
+        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
+            tkfont.nametofont(name).configure(family=family, size=11)
+        sizes = {"small": (10, "normal"), "base": (11, "normal"), "bold": (11, "bold"),
+                 "big": (13, "normal"), "big_bold": (13, "bold"), "h2": (15, "bold"),
+                 "h1": (21, "bold"), "num": (19, "bold"), "huge": (22, "bold"),
+                 "brand": (14, "bold"), "tab": (12, "normal"), "tab_on": (12, "bold")}
+        for key, (size, weight) in sizes.items():
+            FONT[key] = tkfont.Font(self, family=family, size=size, weight=weight)
         style = ttk.Style(self)
-        style.configure("Treeview", rowheight=26)
-        style.configure("Title.TLabel", font=(family or "TkDefaultFont", 13, "bold"))
+        style.configure("TCombobox", padding=4)
 
-    def _build_batches(self):
-        frame = ttk.Frame(self, padding=8)
-        frame.pack(fill="both", expand=False)
+    def _build_header(self):
+        tk.Frame(self, bg=C["orange"], height=3).pack(fill="x")
+        bar_frame = tk.Frame(self, bg=C["card"], padx=24, pady=10)
+        bar_frame.pack(fill="x")
+        tk.Frame(self, bg=C["border"], height=1).pack(fill="x")
 
-        top = ttk.Frame(frame)
-        top.pack(fill="x")
-        ttk.Label(top, text="ชุดข้อมูล BOQ", style="Title.TLabel").pack(side="left")
-        ttk.Label(top, text="   ผู้บันทึก:").pack(side="left")
+        logo = tk.Canvas(bar_frame, width=30, height=30, bg=C["card"], highlightthickness=0)
+        logo.create_rectangle(2, 2, 28, 28, fill=C["navy"], outline=C["navy"])
+        logo.create_polygon(7, 15, 15, 8, 23, 15, fill=C["orange"], outline="")
+        logo.create_rectangle(9, 15, 21, 23, fill="#FFFFFF", outline="")
+        logo.create_rectangle(13, 18, 17, 23, fill=C["navy"], outline="")
+        logo.pack(side="left")
+        label(bar_frame, "  BOQ Intelligence", "brand").pack(side="left")
+
+        tabs = tk.Frame(bar_frame, bg=C["card"])
+        tabs.pack(side="right")
+        self.tab_buttons = {}
+        for key, text in (("input", "กรอกข้อมูล"), ("insight", "ผลวิเคราะห์")):
+            button = Btn(tabs, text, lambda k=key: self.show_tab(k), "tab_off",
+                         font=FONT["tab"], padx=18, pady=6)
+            button.pack(side="left", padx=(4, 0))
+            self.tab_buttons[key] = button
+
         self.user_var = tk.StringVar(value=getpass.getuser())
-        ttk.Entry(top, textvariable=self.user_var, width=16).pack(side="left")
+        tk.Entry(bar_frame, textvariable=self.user_var, width=14, font=FONT["base"],
+                 relief="flat", highlightthickness=1, highlightbackground=C["input"],
+                 highlightcolor=C["navy"]).pack(side="right", padx=(6, 28), ipady=3)
+        label(bar_frame, "ผู้บันทึก", "base", "muted").pack(side="right")
 
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", pady=(6, 4))
-        for text, command in (("สร้างชุดใหม่ (กรอกเอง)", self.new_batch),
-                              ("นำเข้า CSV...", self.import_csv),
-                              ("แก้ชื่อโครงการ", self.rename_batch),
-                              ("ยืนยัน / ยกเลิกยืนยัน", self.toggle_confirm),
-                              ("ลบชุด", self.delete_batch),
-                              ("บันทึกแม่แบบ CSV...", self.save_template),
-                              ("รีเฟรช", self.refresh_batches)):
-            ttk.Button(buttons, text=text, command=command).pack(side="left", padx=(0, 6))
+    def _build_input_page(self, body):
+        head = tk.Frame(body, bg=C["bg"])
+        head.pack(fill="x", pady=(0, 14))
+        titles = tk.Frame(head, bg=C["bg"])
+        titles.pack(side="left", fill="x", expand=True)
+        label(titles, "ประมาณราคา BOQ", "h1", bg="bg").pack(anchor="w")
+        label(titles, "เพิ่มวัสดุที่ต้องใช้ แล้วระบบจะหาราคาที่ถูกที่สุดให้", "big", "muted",
+              "bg").pack(anchor="w")
+        Btn(head, "ดูผลวิเคราะห์  →", lambda: self.show_tab("insight"), "primary",
+            font=FONT["big_bold"], padx=22, pady=9).pack(side="right", anchor="s")
 
-        columns = (("id", "เลขที่", 60), ("project", "โครงการ", 220), ("method", "วิธีกรอก", 80),
-                   ("file", "ไฟล์", 160), ("by", "ผู้บันทึก", 100), ("created", "สร้างเมื่อ", 150),
-                   ("lines", "รายการ", 70), ("errors", "แถวผิด", 70), ("status", "สถานะ", 90),
-                   ("total", "รวม (บาท)", 120))
-        self.batch_tree = self._tree(frame, columns, height=7)
-        self.batch_tree.bind("<<TreeviewSelect>>", lambda _e: self._on_batch_selected())
+        self._build_project_row(body)
+        self._build_add_card(body)
+        self._build_list_card(body)
 
-    def _build_lines(self):
-        frame = ttk.Frame(self, padding=8)
-        frame.pack(fill="both", expand=True)
-        self.batch_title = ttk.Label(frame, text="เลือกชุดข้อมูลด้านบน", style="Title.TLabel")
-        self.batch_title.pack(anchor="w")
+        self.status_label = label(body, "", "base", "muted", "bg")
+        self.status_label.pack(anchor="w")
 
-        columns = (("no", "ลำดับ", 50), ("item", "รายการ", 260), ("unit", "หน่วย", 70),
-                   ("qty", "จำนวน", 80), ("price", "ราคา/หน่วย", 100), ("total", "รวม", 110),
-                   ("product", "สินค้าอ้างอิง", 260), ("ref_price", "ราคาอ้างอิง", 100),
-                   ("ref_total", "รวมตามราคาอ้างอิง", 130), ("note", "หมายเหตุ", 150))
-        self.line_tree = self._tree(frame, columns, height=10)
-        self.line_tree.bind("<<TreeviewSelect>>", lambda _e: self._on_line_selected())
-        self.total_label = ttk.Label(frame, text="")
-        self.total_label.pack(anchor="e", pady=(2, 6))
+    def _build_project_row(self, body):
+        row = tk.Frame(body, bg=C["bg"])
+        row.pack(fill="x", pady=(0, 16))
+        label(row, "โครงการ", "bold", bg="bg").pack(side="left")
+        self.batch_var = tk.StringVar()
+        self.batch_combo = ttk.Combobox(row, textvariable=self.batch_var, state="readonly",
+                                        width=34, font=FONT["base"])
+        self.batch_combo.pack(side="left", padx=(8, 8))
+        self.batch_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_batch_chosen())
+        for text, command in (("+ โครงการใหม่", self.new_batch), ("เปลี่ยนชื่อ", self.rename_batch),
+                              ("ลบโครงการ", self.delete_batch)):
+            Btn(row, text, command, "outline", font=FONT["base"], padx=10, pady=3).pack(
+                side="left", padx=(0, 6))
+        self.confirm_button = Btn(row, "ยืนยันรายการ", self.toggle_confirm, "outline",
+                                  font=FONT["base"], padx=10, pady=3)
+        self.confirm_button.pack(side="right")
+        self.batch_status = label(row, "", "base", "muted", "bg")
+        self.batch_status.pack(side="right", padx=(0, 10))
 
-        form = ttk.LabelFrame(frame, text="เพิ่ม / แก้ไขรายการ", padding=8)
-        form.pack(fill="x")
-        self.form_vars = {key: tk.StringVar() for key in ("item_name", "unit", "quantity",
-                                                           "unit_price", "note")}
-        fields = (("ชื่อรายการ *", "item_name", 40), ("หน่วย *", "unit", 10),
-                  ("จำนวน *", "quantity", 10), ("ราคา/หน่วย", "unit_price", 12),
-                  ("หมายเหตุ", "note", 30))
-        for column, (label, key, width) in enumerate(fields):
-            ttk.Label(form, text=label).grid(row=0, column=column, sticky="w", padx=(0, 6))
-            ttk.Entry(form, textvariable=self.form_vars[key], width=width).grid(
-                row=1, column=column, sticky="we", padx=(0, 6))
-        form.columnconfigure(0, weight=1)
+    def _build_add_card(self, body):
+        box = card(body)
+        head = tk.Frame(box, bg=C["card"])
+        head.pack(fill="x")
+        step_badge(head, "1").pack(side="left")
+        label(head, "  เพิ่มวัสดุ", "h2").pack(side="left")
 
-        product_row = ttk.Frame(form)
-        product_row.grid(row=2, column=0, columnspan=5, sticky="we", pady=(8, 0))
-        ttk.Label(product_row, text="สินค้าอ้างอิง:").pack(side="left")
-        self.product_label = ttk.Label(product_row, text="(ไม่ผูก)")
-        self.product_label.pack(side="left", padx=6)
-        ttk.Button(product_row, text="ค้นหาราคา...", command=self.pick_product).pack(side="left")
-        ttk.Button(product_row, text="ไม่ผูกสินค้า",
-                   command=lambda: self._set_product(None, None)).pack(side="left", padx=6)
+        segment = tk.Frame(box, bg=C["seg"], padx=4, pady=4)
+        segment.pack(anchor="w", pady=(16, 16))
+        self.method_buttons = {}
+        for key, text in (("search", "ค้นหาทีละรายการ"), ("csv", "อัปโหลดไฟล์ CSV")):
+            button = Btn(segment, text, lambda k=key: self.set_method(k), "seg_off",
+                         font=FONT["base"], padx=16, pady=5)
+            button.pack(side="left", padx=(0, 4))
+            self.method_buttons[key] = button
 
-        actions = ttk.Frame(form)
-        actions.grid(row=3, column=0, columnspan=5, sticky="w", pady=(8, 0))
-        for text, command in (("เพิ่มรายการ", self.add_line), ("บันทึกการแก้ไข", self.save_line),
-                              ("ลบรายการ", self.delete_line), ("ล้างฟอร์ม", self.clear_form)):
-            ttk.Button(actions, text=text, command=command).pack(side="left", padx=(0, 6))
+        # search
+        self.search_panel = tk.Frame(box, bg=C["card"])
+        hint = tk.Frame(self.search_panel, bg=C["card"])
+        hint.pack(fill="x")
+        label(hint, "ชื่อวัสดุ", "bold").pack(side="left")
+        label(hint, "   เช่น ปูนกาว, เหล็ก, ท่อ PVC", "base", "muted").pack(side="left")
+        self.query_var = tk.StringVar()
+        self.query_var.trace_add("write", lambda *_: self._schedule_search())
+        self.search_entry = tk.Entry(self.search_panel, textvariable=self.query_var,
+                                     font=FONT["big"], relief="flat", highlightthickness=1,
+                                     highlightbackground=C["input"], highlightcolor=C["navy"],
+                                     fg=C["text"], bg=C["card"], insertbackground=C["text"])
+        self.search_entry.pack(fill="x", pady=(6, 10), ipady=8)
+        self.search_entry.bind("<Return>", lambda _e: self.search())
+        self.hits_frame = tk.Frame(self.search_panel, bg=C["card"])
+        self.hits_frame.pack(fill="x")
 
-    def _tree(self, parent, columns, height):
-        holder = ttk.Frame(parent)
-        holder.pack(fill="both", expand=True)
-        tree = ttk.Treeview(holder, columns=[c[0] for c in columns], show="headings",
-                            height=height, selectmode="browse")
-        for key, heading, width in columns:
-            tree.heading(key, text=heading)
-            tree.column(key, width=width, anchor="w", stretch=key in ("project", "item", "product"))
-        scroll = ttk.Scrollbar(holder, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=scroll.set)
-        tree.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-        return tree
+        # csv
+        self.csv_panel = tk.Frame(box, bg=C["card"])
+        drop = tk.Canvas(self.csv_panel, height=120, bg=C["soft2"], highlightthickness=0,
+                         cursor="hand2")
+        drop.pack(fill="x")
+
+        def draw(event=None):
+            drop.delete("all")
+            width = drop.winfo_width()
+            drop.create_rectangle(2, 2, width - 3, 117, outline="#B8C2D0", dash=(6, 4), width=1.5)
+            drop.create_text(width / 2, 42, text="⇪", font=FONT["h1"], fill=C["orange"])
+            drop.create_text(width / 2, 74, text="คลิกเพื่อเลือกไฟล์ CSV", font=FONT["big_bold"],
+                             fill=C["text"])
+            drop.create_text(width / 2, 98, font=FONT["base"], fill=C["muted"],
+                             text="คอลัมน์ที่ต้องมี: item_name, unit, quantity · ไม่บังคับ: "
+                                  "unit_price, commodity_code, note")
+        drop.bind("<Configure>", draw)
+        drop.bind("<Button-1>", lambda _e: self.import_csv())
+        csv_row = tk.Frame(self.csv_panel, bg=C["card"])
+        csv_row.pack(fill="x", pady=(10, 0))
+        para(csv_row, "ไฟล์ CSV จะถูกบันทึกเป็นโครงการใหม่ 1 โครงการ "
+                      "(ใช้รูปแบบเดียวกับไฟล์ตัวอย่าง templates/boq_input_template.csv)").pack(
+            side="left", fill="x", expand=True)
+        Btn(csv_row, "บันทึกไฟล์แม่แบบ CSV", self.save_template, "outline",
+            font=FONT["base"], padx=12, pady=4).pack(side="right")
+
+    def _build_list_card(self, body):
+        box = card(body)
+        head = tk.Frame(box, bg=C["card"])
+        head.pack(fill="x")
+        step_badge(head, "2").pack(side="left")
+        label(head, "  รายการของคุณ", "h2").pack(side="left")
+        self.filter_frame = tk.Frame(head, bg=C["card"])
+        self.filter_frame.pack(side="right")
+
+        self.toast_frame = tk.Frame(box, bg=C["teal_bg"], padx=14, pady=6)
+        self.rows_frame = tk.Frame(box, bg=C["card"])
+        self.rows_frame.pack(fill="x", pady=(16, 0))
+
+        total_row = tk.Frame(box, bg=C["card"])
+        total_row.pack(fill="x", pady=(12, 0))
+        self.total_caption = label(total_row, "", "big", "muted")
+        self.total_caption.pack(side="left", anchor="s")
+        self.total_value = label(total_row, "", "huge")
+        self.total_value.pack(side="right")
+        self.list_note = para(box, "", "base")
+        self.list_note.pack(fill="x", pady=(8, 0))
 
     # ---------- helpers ----------
 
@@ -161,49 +403,138 @@ class App(tk.Tk):
             return None
         if success:
             success(result)
-        return result
+        return True if result is None else result
 
-    def _need_batch(self):
-        if self.batch_id is None:
-            messagebox.showinfo("เลือกชุดข้อมูล", "กรุณาเลือกชุดข้อมูลในตารางด้านบนก่อน", parent=self)
-            return False
-        return True
+    def _batch(self):
+        return next((b for b in self.batches if b["batch_id"] == self.batch_id), None)
 
-    # ---------- batches ----------
+    def _ensure_batch(self):
+        """The list to add to; creates one the first time."""
+        if self.batch_id is not None:
+            return self.batch_id
+        name = f"โครงการ {datetime.date.today():%d/%m/%Y}"
+        batch_id = self.run(lambda: boq_store.create_batch(name, self.user_var.get()))
+        if batch_id is True or batch_id is None:
+            return None
+        self.load(select=batch_id)
+        return batch_id
 
-    def refresh_batches(self, select=None):
-        target = select if select is not None else self.batch_id  # read before clearing the table
+    def _toast(self, text, undo=False):
+        self.toast_text = text
+        if not undo:
+            self.removed = None
+        self._render_toast()
+
+    def close_toast(self):
+        self.toast_text, self.removed = "", None
+        self._render_toast()
+
+    # ---------- data ----------
+
+    def load(self, select=None):
+        """Read batches and the selected list from the database, then redraw."""
+        if not self.stores:
+            self.stores = self.run(boq_pricing.stores) or []
+            self.info = self.run(boq_pricing.source_info) or {}
         batches = self.run(boq_store.list_batches)
-        if batches is None:
-            return
-        self.batch_tree.delete(*self.batch_tree.get_children())
-        for b in batches:
-            self.batch_tree.insert("", "end", iid=str(b["batch_id"]), values=(
-                b["batch_id"], b["project_name"] or "", METHOD_TH.get(b["input_method"], ""),
-                b["file_name"] or "", b["created_by"], f"{b['created_at']:%Y-%m-%d %H:%M}",
-                b["line_count"], b["error_rows"], STATUS_TH.get(b["status"], b["status"]),
-                money(b["total_amount"])))
-        if target is not None and self.batch_tree.exists(str(target)):
-            self.batch_tree.selection_set(str(target))
-            self.batch_tree.see(str(target))
-            self.batch_id = target
-            self.refresh_lines()
-        else:
-            self.batch_id = None
-            self.refresh_lines()
+        if batches is None or batches is True:
+            batches = []
+        self.batches = batches
+        target = select if select is not None else self.batch_id
+        ids = [b["batch_id"] for b in batches]
+        self.batch_id = target if target in ids else (ids[0] if ids else None)
+        self.batch_combo.configure(values=[self._batch_text(b) for b in batches])
+        current = self._batch()
+        self.batch_var.set(self._batch_text(current) if current else "")
+        self.reload_lines()
 
-    def _on_batch_selected(self):
-        selected = self.batch_tree.selection()
-        self.batch_id = int(selected[0]) if selected else None
-        self.clear_form()
-        self.refresh_lines()
+    def reload_lines(self):
+        lines = []
+        if self.batch_id is not None:
+            result = self.run(lambda: boq_pricing.priced_lines(self.batch_id, self.stores))
+            lines = result if isinstance(result, list) else []
+        self.lines = lines
+        self.render_input()
+        if self.tab == "insight":
+            self.render_insight()
+
+    @staticmethod
+    def _batch_text(batch):
+        name = batch["project_name"] or "ไม่มีชื่อ"
+        return f"{name}   (#{batch['batch_id']} · {batch['line_count']} รายการ)"
+
+    # ---------- tabs ----------
+
+    def show_tab(self, key):
+        self.tab = key
+        for name, page in self.pages.items():
+            page.pack_forget()
+        for name, button in self.tab_buttons.items():
+            button.set_kind("tab_on" if name == key else "tab_off")
+            button.button.configure(font=FONT["tab_on" if name == key else "tab"])
+        self.pages[key].pack(fill="both", expand=True)
+        self.pages[key].to_top()
+        if key == "insight":
+            self.render_insight()
+
+    def set_method(self, key):
+        self.method = key
+        for name, button in self.method_buttons.items():
+            button.set_kind("seg_on" if name == key else "seg_off")
+            button.button.configure(font=FONT["bold" if name == key else "base"])
+        self.search_panel.pack_forget()
+        self.csv_panel.pack_forget()
+        (self.search_panel if key == "search" else self.csv_panel).pack(fill="x")
+        if key == "search":
+            self.search_entry.focus_set()
+
+    # ---------- projects (batches) ----------
+
+    def _on_batch_chosen(self):
+        index = self.batch_combo.current()
+        if 0 <= index < len(self.batches):
+            self.batch_id = self.batches[index]["batch_id"]
+            self.open_line, self.removed, self.toast_text = None, None, ""
+            self.reload_lines()
 
     def new_batch(self):
-        name = simpledialog.askstring("สร้างชุดใหม่", "ชื่อโครงการ:", parent=self)
+        name = simpledialog.askstring("โครงการใหม่", "ชื่อโครงการ:", parent=self)
         if name is None:
             return
         self.run(lambda: boq_store.create_batch(name, self.user_var.get()),
-                 lambda batch_id: self.refresh_batches(select=batch_id))
+                 lambda batch_id: (self.load(select=batch_id), self._toast("สร้างโครงการใหม่แล้ว")))
+
+    def rename_batch(self):
+        batch = self._batch()
+        if batch is None:
+            return
+        name = simpledialog.askstring("เปลี่ยนชื่อโครงการ", "ชื่อโครงการ:",
+                                      initialvalue=batch["project_name"] or "", parent=self)
+        if name is not None:
+            self.run(lambda: boq_store.rename_batch(batch["batch_id"], name),
+                     lambda _r: self.load())
+
+    def delete_batch(self):
+        batch = self._batch()
+        if batch is None:
+            return
+        if messagebox.askyesno("ลบโครงการ",
+                               f"ลบโครงการ \"{batch['project_name'] or '-'}\" และรายการทั้งหมด "
+                               f"{batch['line_count']} รายการ?", icon="warning", parent=self):
+            self.run(lambda: boq_store.delete_batch(batch["batch_id"]),
+                     lambda _r: (self.load(select=-1), self._toast("ลบโครงการแล้ว")))
+
+    def toggle_confirm(self):
+        batch = self._batch()
+        if batch is None:
+            return
+        if batch["status"] == "confirmed":
+            new_status, question = "draft", "ยกเลิกการยืนยัน เพื่อแก้ไขรายการได้อีกครั้ง?"
+        else:
+            new_status, question = "confirmed", "ยืนยันรายการนี้? หลังยืนยันจะแก้ไขรายการไม่ได้"
+        if messagebox.askyesno("ยืนยันรายการ", question, parent=self):
+            self.run(lambda: boq_store.set_status(batch["batch_id"], new_status),
+                     lambda _r: self.load())
 
     def import_csv(self):
         path = filedialog.askopenfilename(parent=self, title="เลือกไฟล์ CSV",
@@ -211,217 +542,518 @@ class App(tk.Tk):
         if not path:
             return
         result = self.run(lambda: boq_store.import_csv(path, self.user_var.get()))
-        if result is None:
+        if not isinstance(result, tuple):
             return
         batch_id, saved, errors = result
-        message = f"บันทึก {saved} รายการ"
+        message = f"บันทึก {saved} รายการ เป็นโครงการใหม่"
         if errors:
             shown = "\n".join(f"แถว {row}: {text}" for row, text in errors[:15])
             more = f"\n... และอีก {len(errors) - 15} แถว" if len(errors) > 15 else ""
-            message += f"\nไม่ได้บันทึก {len(errors)} แถว:\n{shown}{more}"
-            messagebox.showwarning("นำเข้า CSV", message, parent=self)
-        else:
-            messagebox.showinfo("นำเข้า CSV", message, parent=self)
-        self.refresh_batches(select=batch_id)
-
-    def rename_batch(self):
-        if not self._need_batch():
-            return
-        current = self.batch_tree.set(str(self.batch_id), "project")
-        name = simpledialog.askstring("แก้ชื่อโครงการ", "ชื่อโครงการ:", initialvalue=current,
-                                      parent=self)
-        if name is not None:
-            self.run(lambda: boq_store.rename_batch(self.batch_id, name),
-                     lambda _r: self.refresh_batches())
-
-    def toggle_confirm(self):
-        if not self._need_batch():
-            return
-        batch = self.run(lambda: boq_store.get_batch(self.batch_id))
-        if batch is None:
-            return
-        if batch["status"] == "confirmed":
-            new_status, question = "draft", "ยกเลิกการยืนยัน เพื่อแก้ไขรายการได้อีกครั้ง?"
-        else:
-            new_status, question = "confirmed", "ยืนยันชุดข้อมูลนี้? หลังยืนยันจะแก้ไขรายการไม่ได้"
-        if messagebox.askyesno("สถานะ", question, parent=self):
-            self.run(lambda: boq_store.set_status(self.batch_id, new_status),
-                     lambda _r: self.refresh_batches())
-
-    def delete_batch(self):
-        if not self._need_batch():
-            return
-        lines = self.batch_tree.set(str(self.batch_id), "lines")
-        if messagebox.askyesno("ลบชุดข้อมูล",
-                               f"ลบชุดเลขที่ {self.batch_id} และรายการทั้งหมด {lines} รายการ?",
-                               icon="warning", parent=self):
-            self.run(lambda: boq_store.delete_batch(self.batch_id),
-                     lambda _r: self.refresh_batches())
+            messagebox.showwarning("อัปโหลด CSV",
+                                   f"{message}\nไม่ได้บันทึก {len(errors)} แถว:\n{shown}{more}",
+                                   parent=self)
+        self.load(select=batch_id)
+        self._toast(message)
 
     def save_template(self):
-        path = filedialog.asksaveasfilename(parent=self, title="บันทึกแม่แบบ CSV",
+        path = filedialog.asksaveasfilename(parent=self, title="บันทึกไฟล์แม่แบบ CSV",
                                             defaultextension=".csv",
                                             initialfile="boq_input_template.csv",
                                             filetypes=(("CSV", "*.csv"),))
         if path:
             self.run(lambda: boq_store.write_csv_template(path),
-                     lambda _r: messagebox.showinfo(
-                         "แม่แบบ CSV", "บันทึกแล้ว\nคอลัมน์ที่ต้องมี: item_name, unit, quantity\n"
-                         "ไม่บังคับ: unit_price, commodity_code (รหัส สนค. 16 หลัก), note",
-                         parent=self))
+                     lambda _r: self._toast("บันทึกไฟล์แม่แบบแล้ว"))
 
-    # ---------- lines ----------
+    # ---------- search ----------
 
-    def refresh_lines(self):
-        self.line_tree.delete(*self.line_tree.get_children())
-        if self.batch_id is None:
-            self.batch_title.configure(text="เลือกชุดข้อมูลด้านบน")
-            self.total_label.configure(text="")
-            return
-        lines = self.run(lambda: boq_store.list_lines(self.batch_id))
-        batch = self.run(lambda: boq_store.get_batch(self.batch_id))
-        if lines is None or batch is None:
-            return
-        status = STATUS_TH.get(batch["status"], batch["status"])
-        self.batch_title.configure(
-            text=f"รายการของชุดเลขที่ {self.batch_id}: {batch['project_name'] or '-'}  [{status}]")
-        total = ref_total = 0
-        for line in lines:
-            product = ""
-            if line["product_id"]:
-                product = f"{line['product_name']} ({line['store_name']}, {line['product_unit']})"
-            self.line_tree.insert("", "end", iid=str(line["line_id"]), values=(
-                line["line_no"], line["item_name"], line["unit"], number(line["quantity"]),
-                money(line["unit_price"]), money(line["line_total"]), product,
-                money(line["product_price"]), money(line["product_total"]), line["note"] or ""))
-            total += line["line_total"] or 0
-            ref_total += line["product_total"] or 0
-        self.total_label.configure(
-            text=f"รวมตาม BOQ: {money(total)} บาท    "
-                 f"รวมตามราคาอ้างอิง (เฉพาะรายการที่หน่วยตรงกัน): {money(ref_total)} บาท")
-
-    def _on_line_selected(self):
-        selected = self.line_tree.selection()
-        if not selected:
-            return
-        line_id = int(selected[0])
-        lines = self.run(lambda: boq_store.list_lines(self.batch_id)) or []
-        line = next((row for row in lines if row["line_id"] == line_id), None)
-        if line is None:
-            return
-        self.line_id = line_id
-        self.form_vars["item_name"].set(line["item_name"])
-        self.form_vars["unit"].set(line["unit"])
-        self.form_vars["quantity"].set(number(line["quantity"]))
-        self.form_vars["unit_price"].set("" if line["unit_price"] is None else str(line["unit_price"]))
-        self.form_vars["note"].set(line["note"] or "")
-        label = f"{line['product_name']} ({line['store_name']})" if line["product_id"] else None
-        self._set_product(line["product_id"], label)
-
-    def _form_values(self):
-        values = {key: var.get() for key, var in self.form_vars.items()}
-        values["product_id"] = self.product_id
-        return values
-
-    def add_line(self):
-        if not self._need_batch():
-            return
-        self.run(lambda: boq_store.add_line(self.batch_id, **self._form_values()),
-                 lambda _r: (self.clear_form(), self.refresh_batches()))
-
-    def save_line(self):
-        if self.line_id is None:
-            messagebox.showinfo("แก้ไขรายการ", "เลือกรายการในตารางก่อน หรือกด 'เพิ่มรายการ'",
-                                parent=self)
-            return
-        self.run(lambda: boq_store.update_line(self.line_id, **self._form_values()),
-                 lambda _r: (self.clear_form(), self.refresh_batches()))
-
-    def delete_line(self):
-        if self.line_id is None:
-            messagebox.showinfo("ลบรายการ", "เลือกรายการในตารางก่อน", parent=self)
-            return
-        if messagebox.askyesno("ลบรายการ", "ลบรายการที่เลือก?", parent=self):
-            self.run(lambda: boq_store.delete_line(self.line_id),
-                     lambda _r: (self.clear_form(), self.refresh_batches()))
-
-    def clear_form(self):
-        self.line_id = None
-        for var in self.form_vars.values():
-            var.set("")
-        self._set_product(None, None)
-        if self.line_tree.selection():
-            self.line_tree.selection_remove(self.line_tree.selection())
-
-    def _set_product(self, product_id, label):
-        self.product_id = product_id
-        self.product_label.configure(text=label or "(ไม่ผูก)")
-
-    def pick_product(self):
-        ProductPicker(self, self.form_vars["item_name"].get(), self._picked)
-
-    def _picked(self, product):
-        self._set_product(product["id"], f"{product['product_name']} ({product['store_name']})")
-        if not self.form_vars["item_name"].get().strip():
-            self.form_vars["item_name"].set(product["product_name"][:255])
-        if not self.form_vars["unit"].get().strip():
-            self.form_vars["unit"].set(product["unit"])
-
-
-class ProductPicker(tk.Toplevel):
-    """Search master_product (read-only) and pick one row."""
-
-    def __init__(self, app, text, on_pick):
-        super().__init__(app)
-        self.app, self.on_pick, self.rows = app, on_pick, {}
-        self.title("ค้นหาราคาสินค้า")
-        self.geometry("980x480")
-        self.transient(app)
-
-        bar = ttk.Frame(self, padding=8)
-        bar.pack(fill="x")
-        self.text = tk.StringVar(value=text)
-        entry = ttk.Entry(bar, textvariable=self.text, width=50)
-        entry.pack(side="left")
-        entry.bind("<Return>", lambda _e: self.search())
-        ttk.Button(bar, text="ค้นหา", command=self.search).pack(side="left", padx=6)
-        ttk.Button(bar, text="เลือก", command=self.choose).pack(side="left")
-
-        columns = (("source", "แหล่ง", 70), ("store", "ร้าน/แหล่ง", 140),
-                   ("name", "สินค้า", 480), ("unit", "หน่วย", 70), ("price", "ราคา", 100),
-                   ("period", "งวด", 80))
-        self.tree = app._tree(self, columns, height=14)
-        self.tree.bind("<Double-1>", lambda _e: self.choose())
-        entry.focus_set()
-        self.grab_set()
-        if text.strip():
-            self.search()
+    def _schedule_search(self):
+        if self._search_job:
+            self.after_cancel(self._search_job)
+        self._search_job = self.after(250, self.search)
 
     def search(self):
-        text = self.text.get().strip()
-        if not text:
-            return
-        rows = self.app.run(lambda: boq_store.search_products(text))
-        if rows is None:
-            return
-        self.tree.delete(*self.tree.get_children())
-        self.rows = {str(row["id"]): row for row in rows}
-        for row in rows:
-            self.tree.insert("", "end", iid=str(row["id"]), values=(
-                row["source"], row["store_name"], row["product_name"], row["unit"],
-                money(row["price"]), row["price_period"]))
-        if not rows:
-            messagebox.showinfo("ค้นหา", "ไม่พบสินค้าที่มีราคา", parent=self)
+        self._search_job = None
+        text = self.query_var.get().strip()
+        result = ([], False)
+        if text:
+            found = self.run(lambda: boq_pricing.search_materials(text, SEARCH_LIMIT))
+            if isinstance(found, tuple):
+                result = found
+        self.render_hits(text, *result)
 
-    def choose(self):
-        selected = self.tree.selection()
-        if not selected:
+    def _in_list(self, product):
+        if product["source"] == "RETAIL" and product["item_id"]:
+            return any(l["source"] == "RETAIL" and l["item_id"] == product["item_id"]
+                       for l in self.lines)
+        return any(l["product_id"] == product["id"] for l in self.lines)
+
+    def render_hits(self, text, rows, more):
+        clear(self.hits_frame)
+        self._last_hits = (text, rows, more)
+        if not text or not rows:
+            message = ("พิมพ์ชื่อวัสดุเพื่อค้นหาราคา" if not text else
+                       f"ไม่พบ \"{text}\" ลองใช้คำที่สั้นลง เช่น ปูน หรือ เหล็ก")
+            box = tk.Frame(self.hits_frame, bg=C["soft"], padx=16, pady=12)
+            box.pack(fill="x")
+            label(box, message, "base", "muted", "soft").pack(anchor="w")
             return
-        self.on_pick(self.rows[selected[0]])
-        self.destroy()
+        outer = tk.Frame(self.hits_frame, bg=C["border"])
+        outer.pack(fill="x")
+        inner = tk.Frame(outer, bg=C["card"], padx=6, pady=6)
+        inner.pack(fill="x", padx=1, pady=1)
+        for index, product in enumerate(rows):
+            if index:
+                tk.Frame(inner, bg=C["line"], height=1).pack(fill="x", padx=8)
+            row = tk.Frame(inner, bg=C["card"], padx=10, pady=8)
+            row.pack(fill="x")
+            row.columnconfigure(0, weight=1)
+            names = tk.Frame(row, bg=C["card"])
+            names.grid(row=0, column=0, sticky="we")
+            para(names, product["product_name"], "bold", "text").pack(fill="x")
+            source = ("ราคากลาง สนค. (ก่อน VAT)" if product["source"] == "TPSO"
+                      else product["store_name"])
+            label(names, f"{source} · ต่อ{product['unit']}", "small", "muted").pack(anchor="w")
+            label(row, baht(product["price"]), "big_bold").grid(row=0, column=1, padx=16)
+            has = self._in_list(product)
+            button = Btn(row, "✓ อยู่ในรายการ" if has else "เพิ่ม",
+                         lambda p=product: self.add_product(p), "done" if has else "accent",
+                         font=FONT["bold"], padx=16, pady=5)
+            button.set_kind("done" if has else "accent", enabled=not has)
+            button.grid(row=0, column=2)
+        if more:
+            label(self.hits_frame, f"แสดง {len(rows)} รายการที่ถูกที่สุด · "
+                                   "พิมพ์ให้เจาะจงขึ้นเพื่อดูรายการอื่น", "small", "muted").pack(
+                anchor="w", pady=(6, 0))
+
+    def _refresh_hits(self):
+        if getattr(self, "_last_hits", None):
+            self.render_hits(*self._last_hits)
+
+    # ---------- list actions ----------
+
+    def add_product(self, product):
+        if self._in_list(product):
+            return
+        batch_id = self._ensure_batch()
+        if batch_id is None:
+            return
+        name = product["product_name"][:255]
+        line_id = self.run(lambda: boq_store.add_line(batch_id, name, product["unit"], 1,
+                                                      product_id=product["id"]))
+        if line_id is None or line_id is True:
+            return
+        self.open_line, self.filter = line_id, "all"
+        self._toast(f"เพิ่ม \"{name}\" แล้ว · แก้จำนวนได้ในรายการด้านล่าง")
+        self.load()
+
+    def save_quantity(self, line, text):
+        if text.strip() == number(line["quantity"]):
+            return
+        self.run(lambda: boq_store.update_line(line["line_id"], line["item_name"], line["unit"],
+                                               text, line["unit_price"], line["product_id"],
+                                               line["note"]),
+                 lambda _r: (self._toast(f"บันทึกจำนวน \"{line['item_name']}\" แล้ว"),
+                             self.load()))
+
+    def delete_line(self, line):
+        def done(_result):
+            self.removed = {"batch_id": self.batch_id, "item_name": line["item_name"],
+                            "unit": line["unit"], "quantity": line["quantity"],
+                            "unit_price": line["unit_price"], "product_id": line["product_id"],
+                            "note": line["note"]}
+            if self.open_line == line["line_id"]:
+                self.open_line = None
+            self._toast(f"ลบ \"{line['item_name']}\" ออกแล้ว", undo=True)
+            self.load()
+        self.run(lambda: boq_store.delete_line(line["line_id"]), done)
+
+    def undo_delete(self):
+        removed = self.removed
+        if not removed:
+            return
+        values = dict(removed)
+        batch_id = values.pop("batch_id")
+        self.run(lambda: boq_store.add_line(batch_id, **values),
+                 lambda line_id: (setattr(self, "open_line", line_id),
+                                  self._toast("นำรายการกลับมาแล้ว"), self.load()))
+
+    def toggle_line(self, line_id):
+        self.open_line = None if self.open_line == line_id else line_id
+        self.render_rows()
+
+    def set_filter(self, key):
+        self.filter = key
+        self.render_rows()
+
+    # ---------- drawing: input tab ----------
+
+    def render_input(self):
+        batch = self._batch()
+        if batch:
+            self.batch_status.configure(text="สถานะ: " + STATUS_TH.get(batch["status"],
+                                                                         batch["status"]))
+            self.confirm_button.button.configure(
+                text="ยกเลิกยืนยัน" if batch["status"] == "confirmed" else "ยืนยันรายการ")
+        else:
+            self.batch_status.configure(text="ยังไม่มีโครงการ (สร้างให้อัตโนมัติเมื่อเพิ่มวัสดุ)")
+        self.render_rows()
+        self._render_toast()
+        self._refresh_hits()
+        info = self.info
+        self.status_label.configure(
+            text=f"●  เชื่อมต่อฐานข้อมูลแล้ว · ราคากลาง สนค. {info.get('tpso_count', 0):,} รายการ "
+                 f"(เดือน {thai_period(info.get('tpso_period'))}) · ราคาร้านค้า "
+                 f"{len(self.stores)} ร้าน", fg=C["teal"])
+
+    def _render_toast(self):
+        clear(self.toast_frame)
+        if not self.toast_text:
+            self.toast_frame.pack_forget()
+            return
+        self.toast_frame.pack(fill="x", pady=(16, 0), before=self.rows_frame)
+        label(self.toast_frame, self.toast_text, "base", "teal_dark", "teal_bg").pack(
+            side="left", fill="x", expand=True)
+        Btn(self.toast_frame, "✕", self.close_toast, "toast_x", padx=10, pady=2).pack(side="right")
+        if self.removed:
+            Btn(self.toast_frame, "เลิกทำ", self.undo_delete, "teal", padx=14, pady=3).pack(
+                side="right", padx=(0, 6))
+
+    def _matches(self, line, key):
+        return key == "all" or (key == "priced") == bool(line["best"])
+
+    def render_rows(self):
+        clear(self.filter_frame)
+        for key, text in (("all", "ทั้งหมด"), ("priced", "มีราคา"), ("none", "ยังไม่มีราคา")):
+            count = sum(1 for l in self.lines if self._matches(l, key))
+            Btn(self.filter_frame, f"{text} {count}", lambda k=key: self.set_filter(k),
+                "pill_on" if self.filter == key else "pill_off", font=FONT["base"],
+                padx=12, pady=3).pack(side="left", padx=(6, 0))
+
+        clear(self.rows_frame)
+        rows = [l for l in self.lines if self._matches(l, self.filter)]
+        if not rows:
+            empty = tk.Frame(self.rows_frame, bg=C["soft2"], padx=16, pady=26)
+            empty.pack(fill="x")
+            text = ("ยังไม่มีรายการ — ค้นหาวัสดุด้านบนแล้วกด \"เพิ่ม\" หรืออัปโหลดไฟล์ CSV"
+                    if not self.lines else "ไม่มีรายการในกลุ่มนี้")
+            label(empty, text, "big", "muted", "soft2", anchor="center").pack(fill="x")
+        else:
+            tk.Frame(self.rows_frame, bg=C["line"], height=1).pack(fill="x")
+            for line in rows:
+                self._render_row(line)
+
+        priced = [l for l in self.lines if l["best"]]
+        total = sum((l["total"] for l in priced), 0)
+        self.total_caption.configure(
+            text=f"รวมทั้งหมด (มีราคา {len(priced)} จาก {len(self.lines)} รายการ)")
+        self.total_value.configure(text=baht(total))
+        retrieved = thai_date(self.info.get("retrieved"))
+        self.list_note.configure(
+            text=f"ราคาร้านค้าเก็บเมื่อ {retrieved} รวม VAT แล้ว · ราคากลาง สนค. "
+                 f"เดือน {thai_period(self.info.get('tpso_period'))} บวก VAT 7% · "
+                 "ยังไม่รวมค่าขนส่ง")
+
+    def _render_row(self, line):
+        is_open = self.open_line == line["line_id"]
+        best = line["best"]
+        row = tk.Frame(self.rows_frame, bg=C["card"])
+        row.pack(fill="x")
+        top = tk.Frame(row, bg=C["card"], pady=12, cursor="hand2")
+        top.pack(fill="x")
+        top.columnconfigure(0, weight=1)
+
+        names = tk.Frame(top, bg=C["card"], cursor="hand2")
+        names.grid(row=0, column=0, sticky="we", padx=(8, 12))
+        para(names, line["item_name"], "big_bold", "text", cursor="hand2").pack(fill="x")
+        qty_text = f"{number(line['quantity'])} {line['unit']}"
+        if best:
+            qty_text += f" × {baht(best['price'])}"
+        label(names, qty_text, "base", "muted", cursor="hand2").pack(anchor="w")
+
+        if best is None:
+            pill_text, pill_bg, pill_fg = "ยังไม่มีราคา", C["seg"], C["muted"]
+        elif best["kind"] == "store":
+            pill_text, pill_bg, pill_fg = f"ถูกสุดที่ {best['label']}", C["teal_bg"], C["teal"]
+        elif best["kind"] == "tpso":
+            pill_text, pill_bg, pill_fg = "ใช้ราคากลาง สนค.", C["teal_bg"], C["teal"]
+        else:
+            pill_text, pill_bg, pill_fg = "ใช้ราคาที่กรอก", C["seg"], C["text"]
+        tk.Label(top, text=pill_text, font=FONT["small"], bg=pill_bg, fg=pill_fg, padx=10,
+                 pady=1, cursor="hand2").grid(row=0, column=1, padx=(0, 16))
+        label(top, baht(line["total"]), "big_bold", anchor="e", width=12,
+              cursor="hand2").grid(row=0, column=2)
+        label(top, "▴" if is_open else "▾", "big", "muted", cursor="hand2").grid(
+            row=0, column=3, padx=(10, 6))
+        Btn(top, "ลบ", lambda l=line: self.delete_line(l), "delete", font=FONT["base"],
+            padx=10, pady=4).grid(row=0, column=4)
+
+        clickable = [top, names] + [w for w in names.winfo_children()] + \
+                    [w for w in top.winfo_children() if isinstance(w, tk.Label)]
+        for widget in clickable:
+            widget.bind("<Button-1>", lambda _e, i=line["line_id"]: self.toggle_line(i))
+
+        if is_open:
+            self._render_detail(row, line)
+        tk.Frame(row, bg=C["line"], height=1).pack(fill="x")
+
+    def _render_detail(self, row, line):
+        detail = tk.Frame(row, bg=C["card"], padx=8)
+        detail.pack(fill="x", pady=(0, 14))
+        qty_row = tk.Frame(detail, bg=C["card"])
+        qty_row.pack(fill="x", pady=(0, 10))
+        label(qty_row, "จำนวน", "bold").pack(side="left")
+        qty_var = tk.StringVar(value=number(line["quantity"]))
+        entry = tk.Entry(qty_row, textvariable=qty_var, width=10, font=FONT["big"], justify="right",
+                         relief="flat", highlightthickness=1, highlightbackground=C["input"],
+                         highlightcolor=C["navy"])
+        entry.pack(side="left", padx=(10, 8), ipady=5)
+        entry.bind("<Return>", lambda _e: self.save_quantity(line, qty_var.get()))
+        label(qty_row, line["unit"], "base", "muted").pack(side="left")
+        Btn(qty_row, "บันทึกจำนวน", lambda: self.save_quantity(line, qty_var.get()), "navy",
+            font=FONT["base"], padx=12, pady=3).pack(side="left", padx=(14, 0))
+        label(qty_row, "  (หรือกด Enter)", "small", "muted").pack(side="left")
+        if self.open_line == line["line_id"]:
+            self.after_idle(lambda: entry.winfo_exists() and (entry.focus_set(),
+                                                              entry.select_range(0, "end")))
+
+        best = line["best"]
+        has_store_data = any(s["price"] is not None or s["status"] != "ไม่มีข้อมูลจากร้านนี้"
+                             for s in line["stores"])
+        boxes = []
+        if line["product_id"] is None and not best:
+            boxes.append(("รายการนี้ยังไม่ได้ผูกกับสินค้า",
+                          "ค้นหาวัสดุในช่องด้านบนแล้วกด \"เพิ่ม\" เพื่อดูราคาจากร้านค้า", "—", False))
+        elif has_store_data:
+            for store in line["stores"]:
+                has = store["price"] is not None
+                note = store["note"] if has else (store["status"] + (
+                    f" · {store['note']}" if store["note"] else ""))
+                boxes.append((store["store"], note,
+                              f"{baht(store['price'])} / {line['unit']}" if has else "—",
+                              bool(best and best["kind"] == "store"
+                                   and best["label"] == store["store"])))
+        if best and best["kind"] == "tpso":
+            boxes.append(("ราคากลาง สนค. รวม VAT 7%", "ยังไม่มีราคาร้านค้าสำหรับสินค้านี้",
+                          f"{baht(best['price'])} / {line['unit']}", True))
+        elif best and best["kind"] == "typed":
+            boxes.append(("ราคาที่กรอก", "ราคาต่อหน่วยจากไฟล์ CSV หรือที่กรอกไว้",
+                          f"{baht(best['price'])} / {line['unit']}", True))
+        for title, note, price, is_best in boxes:
+            box = tk.Frame(detail, bg=C["soft"], padx=16, pady=10)
+            box.pack(fill="x", pady=(0, 6))
+            box.columnconfigure(0, weight=1)
+            texts = tk.Frame(box, bg=C["soft"])
+            texts.grid(row=0, column=0, sticky="we")
+            label(texts, title, "bold", bg="soft").pack(anchor="w")
+            if note:
+                para(texts, note, "small", "muted", "soft").pack(fill="x")
+            label(box, price, "big_bold", "teal" if is_best else "text", "soft").grid(
+                row=0, column=1, padx=(16, 0))
+
+        tpso = line["tpso"]
+        if best and best["kind"] == "tpso":
+            text = "ราคากลางเป็นราคาเงินสด ไม่รวมค่าขนส่ง"
+        elif tpso is None:
+            text = "ไม่มีราคากลาง สนค. สำหรับรายการนี้"
+        else:
+            text = (f"ราคากลาง สนค. รวม VAT: {baht(tpso['price_vat'])} / {tpso['unit']}"
+                    f" · {tpso['name']}")
+        para(detail, text, "small", "muted").pack(fill="x", pady=(4, 0))
+
+    # ---------- drawing: analysis tab ----------
+
+    def render_insight(self):
+        body = self.insight_body
+        clear(body)
+        batch = self._batch()
+        lines = self.lines
+        head = tk.Frame(body, bg=C["bg"])
+        head.pack(fill="x", pady=(0, 20))
+        titles = tk.Frame(head, bg=C["bg"])
+        titles.pack(side="left", fill="x", expand=True)
+        label(titles, "ผลวิเคราะห์", "h1", bg="bg").pack(anchor="w")
+        name = (batch["project_name"] or "ไม่มีชื่อ") if batch else "-"
+        label(titles, f"สรุปจากโครงการ \"{name}\" · {len(lines)} รายการ", "big", "muted",
+              "bg").pack(anchor="w")
+        Btn(head, "←  กลับไปแก้รายการ", lambda: self.show_tab("input"), "outline",
+            font=FONT["big_bold"], padx=20, pady=8).pack(side="right", anchor="s")
+
+        if not lines:
+            box = card(body, padding=48)
+            label(box, "ยังไม่มีรายการให้วิเคราะห์", "h2", anchor="center").pack(fill="x")
+            label(box, "เพิ่มวัสดุในหน้ากรอกข้อมูลก่อน แล้วผลวิเคราะห์จะขึ้นที่นี่", "big", "muted",
+                  anchor="center").pack(fill="x", pady=(6, 16))
+            Btn(box, "ไปหน้ากรอกข้อมูล", lambda: self.show_tab("input"), "primary",
+                font=FONT["big_bold"], padx=22, pady=8).pack()
+            return
+
+        summary = boq_pricing.summarize(lines, self.stores)
+        self._render_summary(body, summary)
+        self._render_compare(body, summary, lines)
+        if summary["categories"]:
+            self._render_categories(body, summary)
+        para(body, f"ราคาร้านค้าเก็บเมื่อ {thai_date(self.info.get('retrieved'))} รวม VAT แล้ว · "
+                   f"ราคากลาง สนค. เดือน {thai_period(self.info.get('tpso_period'))} · "
+                   "ยังไม่รวมค่าขนส่ง", bg="bg").pack(fill="x")
+
+    def _winner(self, summary):
+        wins, multi = summary["wins"], summary["multi"]
+        if not multi:
+            return "—", "ยังไม่มีรายการที่มีราคามากกว่าหนึ่งร้าน"
+        order = sorted(self.stores, key=lambda s: wins[s], reverse=True)
+        if len(order) > 1 and wins[order[0]] == wins[order[1]]:
+            return "เท่ากัน", (f"หลายร้านถูกที่สุดจำนวนรายการเท่ากัน "
+                               f"({wins[order[0]]} จาก {multi} รายการ)")
+        return order[0], f"ถูกที่สุด {wins[order[0]]} จาก {multi} รายการที่มีราคามากกว่าหนึ่งร้าน"
+
+    def _render_summary(self, body, summary):
+        box = card(body, padding=26)
+        for column in range(3):
+            box.columnconfigure(column, weight=1, uniform="summary")
+        cells = []
+        for column in range(3):
+            cell = tk.Frame(box, bg=C["card"], padx=4 if column == 0 else 22)
+            cell.grid(row=0, column=column, sticky="nsew")
+            cells.append(cell)
+            if column:
+                tk.Frame(box, bg=C["line"], width=1).grid(row=0, column=column, sticky="nsw")
+
+        label(cells[0], "ราคารวมโดยประมาณ", "big", "muted").pack(anchor="w")
+        label(cells[0], baht(summary["total"]), "num").pack(anchor="w", pady=(2, 2))
+        label(cells[0], "เลือกราคาที่ถูกที่สุดในแต่ละรายการ", "small", "muted").pack(anchor="w")
+
+        label(cells[1], "มีราคาแล้ว", "big", "muted").pack(anchor="w")
+        counts = tk.Frame(cells[1], bg=C["card"])
+        counts.pack(anchor="w", pady=(2, 6))
+        label(counts, str(summary["priced"]), "num").pack(side="left")
+        label(counts, f"  จาก {summary['count']} รายการ", "big", "muted").pack(side="left",
+                                                                                 anchor="s")
+        fraction = summary["priced"] / summary["count"] if summary["count"] else 0
+        bar(cells[1], fraction, C["teal"], height=8).pack(fill="x")
+
+        winner, sub = self._winner(summary)
+        label(cells[2], "ร้านที่ถูกกว่าบ่อยกว่า", "big", "muted").pack(anchor="w")
+        label(cells[2], winner, "num").pack(anchor="w", pady=(2, 2))
+        para(cells[2], sub, "small").pack(fill="x")
+
+    def _render_compare(self, body, summary, lines):
+        box = card(body)
+        label(box, "เทียบราคาร้านค้า", "h2").pack(anchor="w")
+        para(box, f"ราคาต่อหน่วยจากร้านค้า {len(self.stores)} ร้าน · ยอดรวมคิดจาก "
+                  f"{summary['multi']} รายการที่มีราคามากกว่าหนึ่งร้าน", "base").pack(
+            fill="x", pady=(2, 16))
+        multi = summary["multi"]
+        if multi:
+            largest = max([s["total"] for s in summary["store_stats"]] + [1])
+            for index, stat in enumerate(summary["store_stats"]):
+                color = PALETTE[index % len(PALETTE)]
+                top = tk.Frame(box, bg=C["card"])
+                top.pack(fill="x")
+                dot(top, color).pack(side="left", padx=(0, 8))
+                label(top, stat["store"], "bold").pack(side="left")
+                label(top, f"  ·  มีราคา {stat['count']} จาก {multi} รายการ", "small",
+                      "muted").pack(side="right")
+                label(top, baht(stat["total"]), "bold").pack(side="right")
+                bar(box, stat["total"] / largest, color, height=12).pack(fill="x", pady=(4, 12))
+
+        complete = summary["complete_stores"]
+        if not multi:
+            save = "ยังไม่มีรายการที่มีราคามากกว่าหนึ่งร้าน จึงยังเทียบยอดรวมไม่ได้"
+        elif len(complete) >= 2:
+            diff = complete[1]["total"] - complete[0]["total"]
+            save = ("ร้านที่มีราคาครบราคารวมเท่ากัน" if diff == 0 else
+                    f"ซื้อที่{complete[0]['store']}ประหยัดกว่า{complete[1]['store']}ประมาณ "
+                    f"{baht(diff)}" + (f" (ถูกที่สุดจาก {len(complete)} ร้านที่มีราคาครบ)"
+                                       if len(complete) > 2 else ""))
+        else:
+            save = ("ร้านที่มีราคาครบทุกรายการยังมีไม่ถึงสองร้าน จึงยังสรุปยอดประหยัดไม่ได้ "
+                    "ดูราคารายร้านในตารางด้านล่าง")
+        note = tk.Frame(box, bg=C["teal_bg"], padx=16, pady=10)
+        note.pack(fill="x", pady=(4, 16))
+        para(note, save, "bold", "teal", "teal_bg").pack(fill="x")
+
+        self._render_matrix(box, lines)
+
+    def _render_matrix(self, box, lines):
+        outer = tk.Frame(box, bg=C["line"])
+        outer.pack(fill="x")
+        table = tk.Frame(outer, bg=C["line"])
+        table.pack(fill="x", padx=1, pady=1)
+        table.columnconfigure(0, weight=2, minsize=220)
+        for column in range(1, len(self.stores) + 1):
+            table.columnconfigure(column, weight=1, minsize=130, uniform="store")
+
+        head = tk.Frame(table, bg=C["soft2"], padx=14, pady=8)
+        head.grid(row=0, column=0, sticky="nsew")
+        label(head, "รายการ (ราคาต่อหน่วย)", "base", "muted", "soft2").pack(anchor="w")
+        for column, store in enumerate(self.stores, start=1):
+            cell = tk.Frame(table, bg=C["soft2"], padx=14, pady=8)
+            cell.grid(row=0, column=column, sticky="nsew", padx=(1, 0))
+            inner = tk.Frame(cell, bg=C["soft2"])
+            inner.pack(anchor="e")
+            dot(inner, PALETTE[(column - 1) % len(PALETTE)], "soft2").pack(side="left", padx=(0, 6))
+            label(inner, store, "bold", bg="soft2").pack(side="left")
+
+        shown = lines if self.show_all_pairs else lines[:5]
+        for row_index, line in enumerate(shown, start=1):
+            name = tk.Frame(table, bg=C["card"], padx=14, pady=8)
+            name.grid(row=row_index, column=0, sticky="nsew", pady=(1, 0))
+            para(name, line["item_name"], "base", "text").pack(fill="x")
+            label(name, f"ต่อ{line['unit']}", "small", "muted").pack(anchor="w")
+            can_highlight = line["store_count_priced"] >= 2
+            for column, store in enumerate(line["stores"], start=1):
+                cell = tk.Frame(table, bg=C["card"], padx=14, pady=8)
+                cell.grid(row=row_index, column=column, sticky="nsew", padx=(1, 0), pady=(1, 0))
+                if store["price"] is not None:
+                    wins = (can_highlight and line["best"]["kind"] == "store"
+                            and line["best"]["label"] == store["store"])
+                    label(cell, baht(store["price"]), "bold" if wins else "base",
+                          "teal" if wins else "text", anchor="e").pack(fill="x")
+                else:
+                    label(cell, "—", "base", "none", anchor="e").pack(fill="x")
+                    label(cell, store["status"] or "ไม่มีข้อมูล", "small", "muted",
+                          anchor="e").pack(fill="x")
+
+        footer = tk.Frame(box, bg=C["card"])
+        footer.pack(fill="x", pady=(10, 0))
+        if len(lines) > 5:
+            Btn(footer, "แสดงน้อยลง" if self.show_all_pairs else f"ดูทั้ง {len(lines)} รายการ",
+                self.toggle_pairs, "outline", font=FONT["base"], padx=14, pady=4).pack(
+                side="left", padx=(0, 16))
+        para(footer, "ตัวเลขสีเขียวคือร้านที่ถูกที่สุดในรายการนั้น · \"—\" คือร้านนั้นไม่มีราคา",
+             "small").pack(side="left", fill="x", expand=True)
+
+    def toggle_pairs(self):
+        self.show_all_pairs = not self.show_all_pairs
+        self.render_insight()
+
+    def _render_categories(self, body, summary):
+        box = card(body)
+        categories = summary["categories"]
+        total = summary["total"] or 1
+        label(box, "ค่าใช้จ่ายแยกตามหมวด", "h2").pack(anchor="w")
+        if len(categories) > 1:
+            (first, a), (second, b) = categories[0], categories[1]
+            sub = f"{first} และ{second} รวมกัน {(a + b) / total * 100:.0f}% ของราคาทั้งหมด"
+        else:
+            sub = "หมวดเดียวทั้งหมด"
+        para(box, sub, "base").pack(fill="x", pady=(2, 16))
+        largest = categories[0][1] or 1
+        for name, amount in categories:
+            top = tk.Frame(box, bg=C["card"])
+            top.pack(fill="x")
+            label(top, name, "base").pack(side="left")
+            label(top, f"  ·  {amount / total * 100:.0f}%", "base", "muted").pack(side="right")
+            label(top, baht(amount, 0), "bold").pack(side="right")
+            bar(box, amount / largest, C["cat"], height=10).pack(fill="x", pady=(4, 12))
 
 
 def main():
+    try:  # sharp text on Windows screens with scaling
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
     app = App()
     try:
         get_connection().close()
@@ -433,7 +1065,9 @@ def main():
             "และ import db/boq_intelligence_dump.sql เข้า MySQL แล้วหรือยัง (ดู README)")
         app.destroy()
         return 1
-    app.refresh_batches()
+    app.load()
+    app.set_method("search")
+    app.search()
     app.mainloop()
     return 0
 
