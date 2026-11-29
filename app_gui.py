@@ -1297,6 +1297,10 @@ class App(tk.Tk):
             import coverage_view
             coverage_view.CoverageView(self, body, report)
             return
+        if report.get("view") == "section":  # insights 1, 2, 4: insight_sections.py
+            import insight_sections
+            insight_sections.open_section(self, body, report)
+            return
         box = card(body)
         top = tk.Frame(box, bg=C["card"])
         top.pack(fill="x")
