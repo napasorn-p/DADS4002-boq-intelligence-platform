@@ -1,30 +1,35 @@
 """BOQ Intelligence Platform: desktop window for pricing a BOQ ("Cozy minimal" design).
 
-Run on your own computer:  python app_gui.py
-(Needs MySQL with the team database and .env, as for main.py. Tkinter comes with
-Python on Windows and macOS.)
+Opened by main.py (start the program with:  python main.py). This module only draws
+the window; it is given the insight reports by main.py. Needs a computer with a screen
+and Tkinter (comes with Python on Windows and macOS).
 
-Two tabs:
+Three tabs:
   กรอกข้อมูล   1) add materials by searching prices or uploading a CSV file,
                2) your list: click a line to see every store's price and change the
                   quantity; delete with undo. The total uses the cheapest price per line.
   ผลวิเคราะห์  total, how many lines have a price, which store is cheaper more often,
                store-by-store comparison and cost by category.
+  Insight      the SQL reports of each team member (analytics/), each with its
+               insight and action plan; results can be saved as CSV.
+A bar at the bottom shows how many rows each table has (the brief asks for 30+).
 
 Each list is one batch (user_input_batch) with its lines (user_input_line); every
 change is saved straight away. Price tables are only read. Database work is in
 boq_store.py (batches and lines) and boq_pricing.py (prices and the analysis).
 """
 
+import csv
 import datetime
 import getpass
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
 
+import analytics
 import boq_pricing
 import boq_store
-from db import get_connection
+import db
 from logger import get_logger
 
 log = get_logger("app_gui")
@@ -64,6 +69,7 @@ THAI_FONTS = ("IBM Plex Sans Thai", "Leelawadee UI", "Leelawadee", "Tahoma", "No
 THAI_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.",
                "ต.ค.", "พ.ย.", "ธ.ค.")
 SEARCH_LIMIT = 6
+MIN_ROWS = 30  # rows each table should have (course brief 5c)
 FONT = {}  # filled in App._setup_fonts (fonts need a Tk window first)
 
 
@@ -197,8 +203,10 @@ class ScrollPage(tk.Frame):
 # ---------- the window ----------
 
 class App(tk.Tk):
-    def __init__(self):
+    def __init__(self, reports=()):
         super().__init__()
+        self.reports = list(reports)  # analytics.REPORTS, given by main.py
+        self.report_results = {}      # title -> last result shown in the Insight tab
         self.title("BOQ Intelligence Platform - ประมาณราคา BOQ")
         self.geometry("1200x860")
         self.minsize(900, 600)
@@ -218,9 +226,12 @@ class App(tk.Tk):
         self.show_all_pairs = False
         self._search_job = None
         self._build_header()
-        self.pages = {"input": ScrollPage(self), "insight": ScrollPage(self)}
+        self._build_status_bar()
+        self.pages = {"input": ScrollPage(self), "insight": ScrollPage(self),
+                      "reports": ScrollPage(self)}
         self._build_input_page(self.pages["input"].body)
         self.insight_body = self.pages["insight"].body
+        self.reports_body = self.pages["reports"].body
         self.bind_all("<MouseWheel>", lambda e: self.pages[self.tab].scroll(e))
         self.show_tab("input")
 
@@ -257,7 +268,8 @@ class App(tk.Tk):
         tabs = tk.Frame(bar_frame, bg=C["card"])
         tabs.pack(side="right")
         self.tab_buttons = {}
-        for key, text in (("input", "กรอกข้อมูล"), ("insight", "ผลวิเคราะห์")):
+        for key, text in (("input", "กรอกข้อมูล"), ("insight", "ผลวิเคราะห์"),
+                          ("reports", "Insight")):
             button = Btn(tabs, text, lambda k=key: self.show_tab(k), "tab_off",
                          font=FONT["tab"], padx=18, pady=6)
             button.pack(side="left", padx=(4, 0))
@@ -268,6 +280,26 @@ class App(tk.Tk):
                  relief="flat", highlightthickness=1, highlightbackground=C["input"],
                  highlightcolor=C["navy"]).pack(side="right", padx=(6, 28), ipady=3)
         label(bar_frame, "ผู้บันทึก", "base", "muted").pack(side="right")
+
+    def _build_status_bar(self):
+        """Row counts of every table, at the bottom of the window."""
+        holder = tk.Frame(self, bg=C["card"])
+        holder.pack(side="bottom", fill="x")
+        tk.Frame(holder, bg=C["border"], height=1).pack(fill="x")
+        self.status_bar = label(holder, "", "small", "muted", padx=24, pady=6)
+        self.status_bar.pack(fill="x")
+
+    def refresh_status(self):
+        try:
+            counts = db.table_counts()
+        except Exception:  # a status line must never interrupt the user
+            log.exception("table_counts failed")
+            return
+        parts = [f"{table} {count:,}" + ("  (ต่ำกว่า 30)" if count < MIN_ROWS else "")
+                 for table, count in counts.items()]
+        low = any(count < MIN_ROWS for count in counts.values())
+        self.status_bar.configure(text="ข้อมูลในฐาน:  " + "   ·   ".join(parts),
+                                  fg=C["orange_text"] if low else C["muted"])
 
     def _build_input_page(self, body):
         head = tk.Frame(body, bg=C["bg"])
@@ -455,6 +487,7 @@ class App(tk.Tk):
             lines = result if isinstance(result, list) else []
         self.lines = lines
         self.render_input()
+        self.refresh_status()
         if self.tab == "insight":
             self.render_insight()
 
@@ -476,6 +509,8 @@ class App(tk.Tk):
         self.pages[key].to_top()
         if key == "insight":
             self.render_insight()
+        elif key == "reports":
+            self.render_reports()
 
     def set_method(self, key):
         self.method = key
@@ -1048,29 +1083,120 @@ class App(tk.Tk):
             bar(box, amount / largest, C["cat"], height=10).pack(fill="x", pady=(4, 12))
 
 
-def main():
+    # ---------- drawing: Insight tab (analytics/ reports) ----------
+
+    def render_reports(self):
+        body = self.reports_body
+        clear(body)
+        head = tk.Frame(body, bg=C["bg"])
+        head.pack(fill="x", pady=(0, 20))
+        label(head, "Insight", "h1", bg="bg").pack(anchor="w")
+        label(head, "รายงานวิเคราะห์ด้วย SQL ของสมาชิกแต่ละคน พร้อม action plan", "big", "muted",
+              "bg").pack(anchor="w")
+        if not self.reports:
+            box = card(body, padding=48)
+            label(box, "ยังไม่มีรายงาน", "h2", anchor="center").pack(fill="x")
+            para(box, "เพิ่มไฟล์รายงานในโฟลเดอร์ analytics/ แล้วลงทะเบียนใน REPORTS"
+                      " (ดูตัวอย่างใน analytics/__init__.py)", "big", anchor="center").pack(
+                fill="x", pady=(6, 0))
+            return
+        for report in self.reports:
+            self._render_report(body, report)
+
+    def _render_report(self, body, report):
+        box = card(body)
+        top = tk.Frame(box, bg=C["card"])
+        top.pack(fill="x")
+        titles = tk.Frame(top, bg=C["card"])
+        titles.pack(side="left", fill="x", expand=True)
+        label(titles, report.get("title", ""), "h2").pack(anchor="w")
+        if report.get("owner"):
+            label(titles, f"ผู้รับผิดชอบ: {report['owner']}", "base", "muted").pack(anchor="w")
+        content = tk.Frame(box, bg=C["card"])
+        Btn(top, "บันทึกเป็น CSV", lambda: self.export_report(report), "outline",
+            font=FONT["base"], padx=10, pady=3).pack(side="right", padx=(6, 0))
+        Btn(top, "รัน", lambda: self._show_report(report, content), "navy",
+            font=FONT["bold"], padx=16, pady=3).pack(side="right")
+        content.pack(fill="x", pady=(12, 0))
+        if report.get("title") in self.report_results:
+            self._draw_report(content, self.report_results[report["title"]])
+
+    def _show_report(self, report, content):
+        result = self.run(lambda: analytics.run_report(report))
+        if isinstance(result, dict):
+            self.report_results[report.get("title")] = result
+            log.info("report run: %s (%d rows)", report.get("title"), len(result["rows"]))
+            self._draw_report(content, result)
+
+    def _draw_report(self, content, result):
+        clear(content)
+        columns = result["columns"]
+        holder = tk.Frame(content, bg=C["card"])
+        holder.pack(fill="x")
+        tree = ttk.Treeview(holder, columns=[str(i) for i in range(len(columns))],
+                            show="headings", height=min(max(len(result["rows"]), 1), 12))
+        for i, name in enumerate(columns):
+            tree.heading(str(i), text=name)
+            tree.column(str(i), width=max(90, min(320, 960 // len(columns))), anchor="w")
+        for row in result["rows"]:
+            tree.insert("", "end", values=[self._cell(v) for v in row])
+        scroll = ttk.Scrollbar(holder, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        tree.pack(side="left", fill="x", expand=True)
+        scroll.pack(side="right", fill="y")
+        label(content, f"{len(result['rows']):,} แถว", "small", "muted").pack(anchor="w",
+                                                                           pady=(4, 8))
+        for heading, text in (("Insight", result["insight"]), ("Action plan", result["action"])):
+            if text:
+                label(content, heading, "bold").pack(anchor="w", pady=(6, 0))
+                para(content, text, "base", "text").pack(fill="x")
+
+    @staticmethod
+    def _cell(value):
+        if value is None:
+            return "—"
+        if isinstance(value, float) or type(value).__name__ == "Decimal":
+            return f"{value:,.2f}"
+        return value
+
+    def export_report(self, report):
+        result = self.report_results.get(report.get("title"))
+        if result is None:
+            result = self.run(lambda: analytics.run_report(report))
+            if not isinstance(result, dict):
+                return
+            self.report_results[report.get("title")] = result
+        path = filedialog.asksaveasfilename(
+            parent=self, title="บันทึกผลรายงานเป็น CSV", defaultextension=".csv",
+            initialfile=f"{report.get('title', 'report')}.csv", filetypes=(("CSV", "*.csv"),))
+        if not path:
+            return
+
+        def write():
+            with open(path, "w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(result["columns"])
+                writer.writerows(result["rows"])
+            log.info("report exported: %s -> %s", report.get("title"), path)
+
+        if self.run(write):
+            messagebox.showinfo("บันทึกแล้ว", path, parent=self)
+
+
+def open_window(reports=()):
+    """Open the program window. Called by main.py after it has checked the database."""
     try:  # sharp text on Windows screens with scaling
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         pass
-    app = App()
-    try:
-        get_connection().close()
-    except Exception as error:
-        app.withdraw()
-        messagebox.showerror(
-            "เชื่อมต่อฐานข้อมูลไม่ได้",
-            f"{error}\n\nตรวจ .env (DB_HOST, DB_USER, DB_PASSWORD, DB_NAME=boq_intelligence)\n"
-            "และ import db/boq_intelligence_dump.sql เข้า MySQL แล้วหรือยัง (ดู README)")
-        app.destroy()
-        return 1
+    app = App(reports)
     app.load()
     app.set_method("search")
     app.search()
     app.mainloop()
-    return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == "__main__":  # the program starts from main.py; this just forwards there
+    import main
+    raise SystemExit(main.main())

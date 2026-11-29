@@ -5,15 +5,14 @@ db/boq_intelligence_dump.sql and fill in .env). Add tests for your own feature
 in a new file tests/test_<feature>.py.
 """
 
-import contextlib
-import io
+import sys
 import unittest
 from unittest import mock
 
 import analytics
 import import_data
 import main
-from db import get_connection, query
+from db import get_connection, query, table_counts
 
 
 class DatabaseTest(unittest.TestCase):
@@ -46,37 +45,57 @@ class DatabaseTest(unittest.TestCase):
         self.assertEqual(no_note[0]["n"], 0, "estimated prices need a note saying where they come from")
 
 
-class MenuTest(unittest.TestCase):
-    def run_menu(self, keys):
-        output = io.StringIO()
-        with mock.patch("builtins.input", side_effect=keys), contextlib.redirect_stdout(output):
-            code = main.main()
-        return code, output.getvalue()
+class MainTest(unittest.TestCase):
+    """main.py is the only entry point: it checks the database, then opens the window."""
 
-    def test_menu_entries_are_unique_and_callable(self):
-        keys = [key for key, _, _ in main.MENU]
-        self.assertEqual(len(keys), len(set(keys)), "two menu items use the same key")
-        self.assertNotIn("0", keys, "0 is reserved for exit")
-        for key, label, func in main.MENU:
-            self.assertTrue(callable(func), f"menu {key} ({label}) is not a function")
+    def test_database_check_passes(self):
+        self.assertIsNone(main.check_database())
 
-    def test_every_menu_item_runs(self):
-        """Choose every menu item once, then exit. Fails if any item raises an error."""
-        keys = [key for key, _, _ in main.MENU]
-        with mock.patch.object(main.log, "exception") as logged:
-            code, _ = self.run_menu(keys + ["0"] + [""] * 50)
-        self.assertEqual(code, 0)
-        failures = [call.args for call in logged.call_args_list]
-        self.assertEqual(failures, [], f"menu items raised errors: {failures} (see logs/app.log)")
+    def test_main_opens_window_with_all_reports(self):
+        fake_gui = mock.MagicMock()
+        with mock.patch.dict(sys.modules, {"app_gui": fake_gui}):
+            self.assertEqual(main.main(), 0)
+        fake_gui.open_window.assert_called_once_with(analytics.REPORTS)
 
-    def test_status_menu_shows_rows(self):
-        _, out = self.run_menu(["5", "0"])
-        self.assertIn("master_product", out)
+    def test_main_stops_when_database_is_unreachable(self):
+        fake_gui = mock.MagicMock()
+        with mock.patch.object(main, "get_connection", side_effect=OSError("no server")), \
+                mock.patch.object(main, "show_error") as shown, \
+                mock.patch.dict(sys.modules, {"app_gui": fake_gui}):
+            self.assertEqual(main.main(), 1)
+        self.assertIn("no server", shown.call_args.args[1])
+        fake_gui.open_window.assert_not_called()
+
+    def test_table_counts_cover_every_table(self):
+        counts = table_counts()
+        self.assertEqual(set(counts), {"master_product", "tpso_price", "material_prices_long",
+                                       "user_input_batch", "user_input_line"})
+
+
+class ReportsTest(unittest.TestCase):
+    """Every registered insight report runs its SQL and returns a table + insight."""
 
     def test_reports_registered_correctly(self):
+        titles = [report.get("title") for report in analytics.REPORTS]
+        self.assertEqual(len(titles), len(set(titles)), "two reports use the same title")
         for report in analytics.REPORTS:
             self.assertIsInstance(report.get("title"), str)
             self.assertTrue(callable(report.get("run")), f"report {report.get('title')} has no run function")
+
+    def test_every_report_runs(self):
+        for report in analytics.REPORTS:
+            with self.subTest(report=report["title"]):
+                result = analytics.run_report(report)
+                self.assertTrue(result["insight"], "write the insight found in the data")
+                self.assertTrue(result["action"], "write the action plan")
+
+    def test_run_report_rejects_a_broken_report(self):
+        broken = {"title": "t", "run": lambda: {"columns": ["a", "b"], "rows": [(1,)]}}
+        with self.assertRaises(ValueError):
+            analytics.run_report(broken)
+        good = {"title": "t", "run": lambda: {"columns": ["a"], "rows": [[1]],
+                                              "insight": "i", "action": "a"}}
+        self.assertEqual(analytics.run_report(good)["rows"], [(1,)])
 
 
 class ImportDataTest(unittest.TestCase):

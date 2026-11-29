@@ -65,3 +65,12 @@ def execute(sql, params=()):
         raise
     finally:
         conn.close()
+
+
+TABLES = ("master_product", "tpso_price", "material_prices_long", "user_input_batch",
+          "user_input_line")
+
+
+def table_counts():
+    """Rows in each table of schema.sql, e.g. {"master_product": 5646, ...}."""
+    return {table: query(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"] for table in TABLES}

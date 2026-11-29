@@ -15,6 +15,9 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from db import get_connection, query
+from logger import get_logger
+
+log = get_logger("boq_store")  # every change is also written to logs/app.log
 
 STATUSES = ("draft", "validated", "has_error", "confirmed")
 
@@ -127,16 +130,19 @@ def create_batch(project_name, created_by, input_method="manual", file_name=None
         raise ValueError("input_method ต้องเป็น manual หรือ csv")
     if input_method == "csv" and not file_name:
         raise ValueError("การนำเข้า CSV ต้องมีชื่อไฟล์")
-    return _execute(
+    batch_id = _execute(
         "INSERT INTO user_input_batch (input_method, project_name, file_name, created_by, status)"
         " VALUES (%s, %s, %s, %s, 'draft')",
         (input_method, project_name, file_name, created_by))
+    log.info("batch %s created by %s: %r (%s)", batch_id, created_by, project_name, input_method)
+    return batch_id
 
 
 def rename_batch(batch_id, project_name):
     _require_editable(batch_id)
     _execute("UPDATE user_input_batch SET project_name = %s WHERE batch_id = %s",
              ((project_name or "").strip() or None, batch_id))
+    log.info("batch %s renamed to %r", batch_id, project_name)
 
 
 def set_status(batch_id, status):
@@ -144,12 +150,14 @@ def set_status(batch_id, status):
         raise ValueError(f"สถานะต้องเป็นหนึ่งใน {', '.join(STATUSES)}")
     get_batch(batch_id)
     _execute("UPDATE user_input_batch SET status = %s WHERE batch_id = %s", (status, batch_id))
+    log.info("batch %s status -> %s", batch_id, status)
 
 
 def delete_batch(batch_id):
     """Delete a batch and all its lines."""
     get_batch(batch_id)
     _execute("DELETE FROM user_input_batch WHERE batch_id = %s", (batch_id,))
+    log.info("batch %s deleted with its lines", batch_id)
 
 
 # ---------- lines ----------
@@ -178,6 +186,8 @@ def add_line(batch_id, item_name, unit, quantity, unit_price=None, product_id=No
         line_id = _insert_line(cursor, batch_id, values, product_id)
         _refresh_counts(cursor, batch_id)
         conn.commit()
+        log.info("line %s added to batch %s: %r x %s %s", line_id, batch_id,
+                 values["item_name"], values["quantity"], values["unit"])
         return line_id
     except Exception:
         conn.rollback()
@@ -198,6 +208,8 @@ def update_line(line_id, item_name, unit, quantity, unit_price=None, product_id=
         " product_id = %s, note = %s WHERE line_id = %s",
         (values["item_name"], values["unit"], values["quantity"], values["unit_price"],
          product_id, values["note"], line_id))
+    log.info("line %s updated: %r x %s %s", line_id, values["item_name"], values["quantity"],
+             values["unit"])
 
 
 def delete_line(line_id):
@@ -209,6 +221,7 @@ def delete_line(line_id):
         cursor.execute("DELETE FROM user_input_line WHERE line_id = %s", (line_id,))
         _refresh_counts(cursor, batch_id)
         conn.commit()
+        log.info("line %s deleted from batch %s", line_id, batch_id)
     except Exception:
         conn.rollback()
         raise
@@ -282,6 +295,8 @@ def import_csv(path, created_by, project_name=None):
         for values in rows:
             _insert_line(cursor, batch_id, values, values["product_id"])
         conn.commit()
+        log.info("batch %s imported from %s by %s: %d lines saved, %d rows rejected",
+                 batch_id, path.name, created_by, len(rows), len(errors))
         return batch_id, len(rows), errors
     except Exception:
         conn.rollback()
