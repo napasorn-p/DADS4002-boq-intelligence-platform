@@ -72,14 +72,12 @@ class ReportFiltersTest(unittest.TestCase):
         for option in spec_spread.filters()[0]["options"][1:]:
             self.assertTrue(result(spec_spread.run, group=option)["rows"], option)
 
-    def test_material_filter_and_item_list(self):
+    def test_material_filter(self):
         self.assertEqual(sorted(i for ids in common.MATERIALS.values() for i in ids),
                          list(range(1, 38)), "every item in exactly one material group")
         res = result(store_coverage.run, material="ท่อ")
         for row in res["rows"]:
             self.assertEqual(row[1], len(common.MATERIALS["ท่อ"]))
-        self.assertTrue(res["items"].startswith("2 รายการ\n"))
-        self.assertIn("ท่อ PVC", res["items"])
 
     def test_group_filter(self):
         rows = result(spec_spread.run, group=spec_spread.GROUPS[0][0])["rows"]

@@ -268,6 +268,7 @@ class App(tk.Tk):
         self.report_results = {}      # title -> last result shown in the Insight tab
         self.report_choices = {}      # title -> [(filter spec, StringVar)]
         self.report_figures = {}      # title -> matplotlib Figure shown
+        self.coverage_state = {}      # filters/tab of the coverage report (coverage_view.py)
         self.title("BOQ Intelligence Platform - ประมาณราคา BOQ")
         self.geometry("1200x860")
         self.minsize(900, 600)
@@ -1292,6 +1293,10 @@ class App(tk.Tk):
         return {spec["key"]: var.get() for spec, var in self._report_choices(report)}
 
     def _render_report(self, body, report):
+        if report.get("view") == "coverage":  # its own screen: coverage_view.py
+            import coverage_view
+            coverage_view.CoverageView(self, body, report)
+            return
         box = card(body)
         top = tk.Frame(box, bg=C["card"])
         top.pack(fill="x")
