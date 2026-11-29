@@ -709,8 +709,18 @@ class App(tk.Tk):
         if line_id is None or line_id is True:
             return
         self.open_line, self.filter = line_id, "all"
+        self.clear_search()
         self._toast(f"เพิ่ม \"{name}\" แล้ว · แก้จำนวนได้ในรายการด้านล่าง")
         self.load()
+
+    def clear_search(self):
+        """Empty the search box and close its result list (after a product is added)."""
+        self.query_var.set("")  # also schedules a search of "", drawn as the empty hint
+        if self._search_job:
+            self.after_cancel(self._search_job)
+            self._search_job = None
+        self.search_limit = SEARCH_LIMIT
+        self.render_hits("", None)  # the new line opens with its quantity box focused
 
     def save_quantity(self, line, text):
         if text.strip() == number(line["quantity"]):
