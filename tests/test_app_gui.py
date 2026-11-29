@@ -26,6 +26,22 @@ class AppGuiImportTest(unittest.TestCase):
         self.assertEqual(app_gui.thai_period("2569-10"), "ต.ค. 2569")
         self.assertEqual(app_gui.thai_date(datetime.date(2026, 11, 28)), "28 พ.ย. 2569")
 
+    def test_wrap_text_keeps_thai_letters_whole(self):
+        import app_gui
+
+        class Font:  # 10 pixels a character, marks included (the worst case)
+            @staticmethod
+            def measure(text):
+                return 10 * len(text)
+
+        text = "ร้านที่ถูกกว่าราคากลางมากที่สุดโดยเฉลี่ยคือ เฮียเชษฐ"
+        for width in range(30, 400, 7):
+            lines = app_gui.wrap_text(text, Font, width).split("\n")
+            self.assertEqual("".join(lines).replace(" ", ""), text.replace(" ", ""))
+            for line in lines:
+                self.assertTrue(line, width)
+                self.assertNotIn(line[0], app_gui.JOINS_PREVIOUS, (width, line))
+
 
 if __name__ == "__main__":
     unittest.main()

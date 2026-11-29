@@ -47,7 +47,7 @@ from analytics import spec_spread, store_coverage, store_vs_tpso, unit_converted
 REPORTS = [
     {"title": "1. ราคาร้านค้าเทียบราคากลาง สนค.", "run": store_vs_tpso.run,
      "filters": store_vs_tpso.filters, "chart": store_vs_tpso.chart, "table": False},
-    {"title": "2. ปูน เหล็ก อิฐ: เทียบหลังแปลงหน่วย", "run": unit_converted.run,
+    {"title": "2. ปูน เหล็ก อิฐ: ราคาต่อถุง/เส้น/ก้อน เทียบราคากลาง", "run": unit_converted.run,
      "filters": unit_converted.filters, "chart": unit_converted.chart, "table": False},
     {"title": "3. ร้านไหนมีของครบที่สุด", "run": store_coverage.run,
      "filters": store_coverage.filters, "chart": store_coverage.chart, "table": False},
@@ -73,7 +73,8 @@ def run_report(report, choices=None):
     """Run one registered report with the chosen filters and check what it returns.
 
     Returns a dict with columns (list of str), rows (list of tuples, one value per
-    column), insight (str), note (str) and chart_data (whatever the report gives its
+    column), insight (str), note (str), items (str, optional: the materials counted)
+    and chart_data (whatever the report gives its
     chart). Raises ValueError if the report breaks that shape, so its owner sees what
     to fix.
     """
@@ -92,6 +93,7 @@ def run_report(report, choices=None):
     return {"columns": columns, "rows": rows,
             "insight": str(result.get("insight") or ""),
             "note": str(result.get("note") or result.get("action") or ""),
+            "items": str(result.get("items") or ""),
             "chart_data": result.get("chart_data")}
 
 

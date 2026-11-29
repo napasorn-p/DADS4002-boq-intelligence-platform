@@ -3,7 +3,8 @@
 Counts the availability recorded for each store, for every store in the database.
 """
 
-from analytics.common import ALL, MUTED, categories, empty_chart, filter_sql, stores, style_axes
+from analytics.common import (ALL, MATERIALS, MUTED, categories, empty_chart, filter_sql,
+                              material_sql, stores, style_axes)
 from db import query
 
 PARTS = (("priced", "มีราคา", "#0F766E"), ("not_sold", "ไม่ขาย / ไม่พบ", "#CBD2DC"),
@@ -13,12 +14,14 @@ PARTS = (("priced", "มีราคา", "#0F766E"), ("not_sold", "ไม่ข
 def filters():
     return [
         {"key": "category", "label": "หมวด", "options": [ALL] + categories()},
+        {"key": "material", "label": "กลุ่มวัสดุ", "options": [ALL] + list(MATERIALS)},
         {"key": "store", "label": "ร้าน", "options": [ALL] + stores()},
     ]
 
 
-def run(category=ALL, store=ALL):
+def run(category=ALL, material=ALL, store=ALL):
     where, params = filter_sql([("category", category), ("store_name", store)])
+    where += material_sql(material)
     rows = query(
         "SELECT store_name, COUNT(*) AS items,"
         " SUM(price IS NOT NULL) AS priced,"
@@ -30,6 +33,12 @@ def run(category=ALL, store=ALL):
     missing = query(
         "SELECT item_name FROM material_prices_long WHERE 1 = 1" + where +
         " GROUP BY item_id, item_name HAVING SUM(price IS NOT NULL) = 0 ORDER BY item_id", params)
+    # each material counted, with the stores that have no price for it
+    items = query(
+        "SELECT item_name, GROUP_CONCAT(CASE WHEN price IS NULL THEN store_name END"
+        " ORDER BY id SEPARATOR ', ') AS without"
+        " FROM material_prices_long WHERE 1 = 1" + where +
+        " GROUP BY item_id, item_name ORDER BY item_id", params)
     top = rows[0] if rows else None
     if top:
         full = [r["store_name"] for r in rows if r["coverage_pct"] == top["coverage_pct"]]
@@ -50,6 +59,9 @@ def run(category=ALL, store=ALL):
                   r["coverage_pct"]) for r in rows],
         "insight": insight,
         "note": note,
+        "items": (f"{len(items)} รายการ\n" + "\n".join(
+            "• " + r["item_name"] + (f"  (ไม่มีที่ {r['without']})" if r["without"] else "")
+            for r in items)) if items else "",
         "chart_data": {"rows": rows},
     }
 
