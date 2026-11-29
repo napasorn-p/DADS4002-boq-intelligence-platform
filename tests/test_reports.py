@@ -93,6 +93,25 @@ class ReportChartsTest(unittest.TestCase):
                     figure = analytics.draw_chart(report, analytics.run_report(report, choices))
                     self.assertTrue(figure.axes)
 
+    def test_font_check_rejects_thai_marks_with_width(self):
+        """Older matplotlib shows "ร้าน" as "ร ้าน" with fonts whose tone marks take width."""
+        import os
+        import tempfile
+        from fontTools.ttLib import TTFont
+        from matplotlib import font_manager
+        thai = [f.fname for f in font_manager.fontManager.ttflist
+                if analytics._marks_have_no_width(f.fname)]
+        if not thai:
+            self.skipTest("no Thai font with zero-width marks on this computer")
+        font = TTFont(thai[0])
+        cmap = font.getBestCmap()
+        for code in analytics.THAI_MARKS:
+            font["hmtx"][cmap[code]] = (500, font["hmtx"][cmap[code]][1])
+        with tempfile.TemporaryDirectory() as folder:
+            wide = os.path.join(folder, "wide" + os.path.splitext(thai[0])[1])
+            font.save(wide)
+            self.assertFalse(analytics._marks_have_no_width(wide))
+
 
 if __name__ == "__main__":
     unittest.main()
