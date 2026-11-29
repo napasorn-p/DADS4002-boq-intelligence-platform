@@ -37,7 +37,9 @@ Each team member writes at least one report (one insight each, see the course br
 
    "filters" and "chart" are optional. Add "table": False to hide the result table
    under the chart (the table can still be saved as CSV). "view": "coverage" gives a
-   report its own screen (coverage_view.py) instead of the standard card.
+   report its own screen (coverage_view.py) instead of the standard card; "view":
+   "section" with "section": "benchmark" / "unit_price" / "brand" uses
+   insight_sections.py.
 
 The insight and note text may be built from the query result (f-strings), so they stay
 true when the data changes. Do the analysis in SQL; Python only formats and draws.
@@ -46,15 +48,18 @@ true when the data changes. Do the analysis in SQL; Python only formats and draw
 from analytics import spec_spread, store_coverage, store_vs_tpso, unit_converted
 
 REPORTS = [
-    {"title": "1. ราคาร้านค้าเทียบราคากลาง สนค.", "run": store_vs_tpso.run,
-     "filters": store_vs_tpso.filters, "chart": store_vs_tpso.chart, "table": False},
-    {"title": "2. ปูน เหล็ก อิฐ: ราคาต่อถุง/เส้น/ก้อน เทียบราคากลาง", "run": unit_converted.run,
-     "filters": unit_converted.filters, "chart": unit_converted.chart, "table": False},
+    {"title": "1. เปรียบเทียบราคาขายกับราคากลาง สนค.", "run": store_vs_tpso.run,
+     "filters": store_vs_tpso.filters, "chart": store_vs_tpso.chart, "table": False,
+     "view": "section", "section": "benchmark"},
+    {"title": "2. เปรียบเทียบราคาวัสดุต่อหน่วยซื้อขาย", "run": unit_converted.run,
+     "filters": unit_converted.filters, "chart": unit_converted.chart, "table": False,
+     "view": "section", "section": "unit_price"},
     {"title": "3. เปรียบเทียบความครอบคลุมของวัสดุแต่ละร้าน", "run": store_coverage.run,
      "filters": store_coverage.filters, "chart": store_coverage.chart, "table": False,
      "view": "coverage"},
-    {"title": "4. ส่วนต่างราคาระหว่างยี่ห้อ/รุ่น ขนาดเดียวกัน", "run": spec_spread.run,
-     "filters": spec_spread.filters, "chart": spec_spread.chart},
+    {"title": "4. เปรียบเทียบราคาระหว่างยี่ห้อและรุ่น", "run": spec_spread.run,
+     "filters": spec_spread.filters, "chart": spec_spread.chart,
+     "view": "section", "section": "brand"},
 ]
 
 

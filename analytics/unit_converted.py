@@ -1,12 +1,22 @@
-"""Insight 2: cement, steel and bricks compared after converting units.
+"""Insight 2: price per purchasing unit (bag, bar, block), store against store.
 
-TPSO prices these per ton, per m2 or per bag of 100, stores per bag, bar or piece.
-CONVERSIONS gives how many TPSO units one store unit is; the price comparison itself
-is done in SQL. Every store price in the database is used.
+TPSO prices cement and steel per ton and blocks per m2; stores sell per bag, bar or
+block. CONVERSIONS gives how many TPSO units one store unit is (from the TIS weight or
+size); the TPSO price is turned into the store unit in SQL, so every price on this
+screen is in baht per bag / bar / block. One dataset (dataset()) feeds the KPI cards,
+the small-multiple chart, the price matrix, the insight and the exports.
+
+Rules
+  * one store record per material x store (priced first, latest date, latest id) and
+    one TPSO record per material (latest price period)
+  * a store without a valid price (> 0) is "no price", never 0
+  * store prices include VAT; the TPSO price is x 1.07 and x the conversion factor
+  * lowest = lowest valid store price of the material; ties are all lowest
 """
 
-from analytics.common import (ALL, CENTRAL, TEXT, VAT, empty_chart, store_color, stores,
+from analytics.common import (ALL, CENTRAL, MUTED, TEXT, VAT, empty_chart, store_color, stores,
                               style_axes)
+from analytics.section_charts import bottom_legend
 from db import query
 
 # item_id -> (material group, TPSO units in one store unit, where the number comes from)
@@ -18,87 +28,228 @@ CONVERSIONS = {
     8: ("อิฐมวลเบา", 0.12, "ก้อน 20 x 60 ซม. = 0.12 ตร.ม."),
 }
 GROUPS = list(dict.fromkeys(group for group, _, _ in CONVERSIONS.values()))
+LOWEST = "#11766E"
 # Not converted: อิฐมอญ (item 9). TPSO prices a solid GIANT brick, the store a different
 # 2-hole brick from a price range, so the two are not the same product.
+
+
+def _conv_sql():
+    return " UNION ALL ".join(
+        f"SELECT {item} AS item_id, '{grp}' AS grp, {factor} AS factor"
+        for item, (grp, factor, _) in CONVERSIONS.items())
+
+
+def material_options(group=ALL):
+    names = query(f"WITH conv AS ({_conv_sql()}) SELECT c.item_id, MIN(r.item_name) AS name"
+                  " FROM conv c JOIN material_prices_long r ON r.item_id = c.item_id"
+                  f" WHERE (%s = '{ALL}' OR c.grp = %s) GROUP BY c.item_id ORDER BY c.item_id",
+                  [group, group])
+    return [ALL] + [n["name"] for n in names]
 
 
 def filters():
     return [
         {"key": "group", "label": "กลุ่มวัสดุ", "options": [ALL] + GROUPS},
-        {"key": "store", "label": "ร้าน", "options": [ALL] + stores()},
+        {"key": "material", "label": "วัสดุ", "options": material_options()},
+        {"key": "store", "label": "ร้านค้า", "options": [ALL] + stores()},
     ]
 
 
-def run(group=ALL, store=ALL):
-    conv = " UNION ALL ".join(f"SELECT {item} AS item_id, '{grp}' AS grp, {factor} AS factor"
-                              for item, (grp, factor, _) in CONVERSIONS.items())
-    params = [group, group, store, store]
-    rows = query(
-        f"WITH conv AS ({conv})"
-        " SELECT r.item_id, r.store_name, r.item_name, r.unit, r.price AS store_price, r.note,"
-        f" ROUND(t.price * {VAT} * c.factor, 2) AS tpso_per_unit,"
-        f" ROUND((r.price - t.price * {VAT} * c.factor) / (t.price * {VAT} * c.factor) * 100, 1)"
-        " AS gap_pct"
-        " FROM conv c"
-        " JOIN master_product t ON t.source = 'TPSO' AND t.item_id = c.item_id"
-        " JOIN material_prices_long r ON r.item_id = c.item_id"
-        f" WHERE r.price IS NOT NULL AND (%s = '{ALL}' OR c.grp = %s)"
-        f" AND (%s = '{ALL}' OR r.store_name = %s)"
-        " ORDER BY r.item_id, gap_pct", params)
-    cheaper = [r for r in rows if r["gap_pct"] < 0]
-    best = {}
-    for r in rows:  # cheapest store per item (rows are ordered by gap within each item)
-        best.setdefault(r["item_name"], r)
+def dataset(group=ALL, store=ALL, material=ALL):
+    cells = query(
+        f"WITH conv AS ({_conv_sql()}),"
+        " retail AS (SELECT r.*, ROW_NUMBER() OVER (PARTITION BY item_id, store_name"
+        "   ORDER BY price IS NOT NULL DESC, retrieved_date DESC, id DESC) AS pick"
+        "   FROM material_prices_long r),"
+        " ref AS (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY item_id"
+        "   ORDER BY price_period DESC, id DESC) AS pick"
+        "   FROM master_product t WHERE source = 'TPSO' AND item_id IS NOT NULL),"
+        " items AS (SELECT c.item_id, c.grp, c.factor, MIN(r.item_name) AS item_name,"
+        "   MIN(r.unit) AS unit FROM conv c JOIN material_prices_long r ON r.item_id = c.item_id"
+        f"   WHERE (%s = '{ALL}' OR c.grp = %s) AND (%s = '{ALL}' OR r.item_name = %s)"
+        "   GROUP BY c.item_id, c.grp, c.factor),"
+        " shops AS (SELECT store_name, MIN(id) AS first_id FROM material_prices_long"
+        f"   WHERE (%s = '{ALL}' OR store_name = %s) GROUP BY store_name),"
+        " cells AS ("
+        "   SELECT i.item_id, i.grp, i.item_name, i.unit, s.store_name, s.first_id,"
+        "   CASE WHEN r.price > 0 THEN r.price END AS price, r.note, r.price_basis,"
+        "   r.retrieved_date, t.unit AS ref_unit, t.price_period, t.product_name AS ref_name,"
+        f"  ROUND(t.price * {VAT} * i.factor, 2) AS ref_price"
+        "   FROM items i CROSS JOIN shops s"
+        "   JOIN ref t ON t.item_id = i.item_id AND t.pick = 1 AND t.price > 0"
+        "   LEFT JOIN retail r ON r.item_id = i.item_id AND r.store_name = s.store_name"
+        "    AND r.pick = 1)"
+        " SELECT cells.*,"
+        " ROUND((price - ref_price) / ref_price * 100, 1) AS gap_pct,"
+        " MIN(price) OVER (PARTITION BY item_id) AS lowest"
+        " FROM cells ORDER BY item_id, first_id",
+        [group, group, material, material, store, store])
+    materials = {}
+    for c in cells:
+        m = materials.setdefault(c["item_id"], {
+            "item_id": c["item_id"], "group": c["grp"], "item_name": c["item_name"],
+            "unit": c["unit"], "ref_price": c["ref_price"], "ref_unit": c["ref_unit"],
+            "ref_name": c["ref_name"], "period": c["price_period"],
+            "basis": CONVERSIONS[c["item_id"]][2], "lowest": c["lowest"], "cells": {}})
+        m["cells"][c["store_name"]] = c
+    for m in materials.values():
+        m["lowest_stores"] = [s for s, c in m["cells"].items()
+                              if c["price"] is not None and c["price"] == m["lowest"]]
+        m["missing"] = [s for s, c in m["cells"].items() if c["price"] is None]
+    materials = [m for m in materials.values()]
+    priced = [c for c in cells if c["price"] is not None]
+    below = [c for c in priced if c["price"] < c["ref_price"]]
     return {
-        "columns": ["รายการ", "ร้าน", "หน่วยร้าน", "ราคาร้าน", "ราคากลาง สนค. +VAT ต่อถุง/เส้น/ก้อน",
-                    "ส่วนต่าง %", "ที่มาของการคิดราคาต่อถุง/เส้น/ก้อน", "รายละเอียดราคาร้าน"],
-        "rows": [(r["item_name"], r["store_name"], r["unit"], r["store_price"],
-                  r["tpso_per_unit"], r["gap_pct"], CONVERSIONS[r["item_id"]][2], r["note"] or "")
-                 for r in rows],
-        "insight": (f"เทียบราคาต่อถุง/เส้น/ก้อน ร้านค้าถูกกว่าราคากลาง สนค. +VAT {len(cheaper)} จาก "
-                    f"{len(rows)} ราคา; ร้านที่ถูกที่สุด: " + ", ".join(
-                        f"{name.split(' (')[0]} → {r['store_name']} ({r['gap_pct']:+}%)"
-                        for name, r in best.items())
-                    if rows else "ไม่มีรายการตาม filter ที่เลือก"),
-        "note": ("แท่งสีเทาคือราคากลาง สนค. +VAT คิดต่อถุง/เส้น/ก้อน เท่ากับที่ร้านขาย "
-                 "แท่งสีคือราคาแต่ละร้าน แท่งสีที่ต่ำกว่าแท่งเทา = ร้านนั้นขายถูกกว่าราคากลาง"
-                 if rows else ""),
-        "chart_data": {"rows": rows},
+        "filters": {"group": group, "store": store, "material": material},
+        "stores": list(dict.fromkeys(c["store_name"] for c in cells)),
+        "materials": materials,
+        "compared": [m for m in materials if m["lowest"] is not None],
+        "prices": priced,
+        "below": below,
+        "periods": sorted({m["period"] for m in materials}),
     }
 
 
-def _value_labels(ax, bars, values, crowded):
-    """The price above each bar; turned sideways when the chart has many bars."""
-    texts = [("" if v is None else f"{v:,.0f}" if v >= 100 else f"{v:,.1f}") for v in values]
-    ax.bar_label(bars, texts, padding=2, fontsize=7 if crowded else 8, color=TEXT,
-                 rotation=90 if crowded else 0)
+def kpis(data):
+    n, below = len(data["prices"]), len(data["below"])
+    return [
+        ("วัสดุที่เทียบได้", str(len(data["compared"])), "รายการ"),
+        ("ราคาร้านที่เทียบได้", str(n), "ราคา (วัสดุ × ร้าน)"),
+        ("ราคาร้านต่ำกว่าราคากลาง", f"{below}/{n}" if n else "N/A",
+         f"{round(below / n * 100)}% ของราคาที่เทียบได้" if n else "ไม่มีข้อมูล"),
+    ]
+
+
+def _short(name):
+    return name.split(" (")[0]
+
+
+def insight(data):
+    if not data["compared"]:
+        return "ไม่มีราคาที่เทียบได้ตามตัวกรองที่เลือก"
+    parts = [f"ต่ำสุดต่อหน่วย: " + ", ".join(
+        f"{_short(m['item_name'])} {m['lowest']:,.2f} บาท/{m['unit']} ({' / '.join(m['lowest_stores'])})"
+        for m in data["compared"])]
+    if len(data["stores"]) > 1:
+        wins = {}
+        for m in data["compared"]:
+            for s in m["lowest_stores"]:
+                wins[s] = wins.get(s, 0) + 1
+        best = max(wins.values())
+        parts.append(f"{' / '.join(s for s, w in wins.items() if w == best)} ราคาต่ำสุด "
+                     f"{best} จาก {len(data['compared'])} วัสดุ")
+    parts.append(f"{len(data['below'])} จาก {len(data['prices'])} ราคาต่ำกว่าราคากลาง สนค. +VAT")
+    return " · ".join(parts)
+
+
+def footer(data):
+    basis = sorted({m["basis"] for m in data["materials"]})
+    return [
+        "แหล่งข้อมูล: ราคากลาง สนค. (ส่วนกลาง) งวด " + ", ".join(data["periods"] or ["-"])
+        + " บวก VAT 7% คิดเป็นต่อถุง/เส้น/ก้อน · ราคาร้านค้ารวม VAT ต่อหน่วยที่ร้านขาย",
+        "การคิดต่อหน่วย: " + "; ".join(basis) if basis else "",
+        "ข้อจำกัด: ราคาต่ำสุดยังไม่รวมค่าขนส่งหรือค่าใช้จ่ายอื่น · แต่ละวัสดุใช้แกนราคาของตัวเอง "
+        "จึงเทียบความยาวแท่งข้ามวัสดุไม่ได้ · ร้านที่ไม่มีราคาแสดงเป็น \"ไม่มีราคา\" ไม่นับเป็น 0",
+    ]
+
+
+def matrix_table(data):
+    shops = data["stores"]
+    columns = (["วัสดุ", "หน่วยซื้อขาย", "ราคากลาง สนค. +VAT"] + shops
+               + ["ราคาต่ำสุด", "ร้านที่ราคาต่ำสุด"])
+    rows = [[m["item_name"], f"บาท/{m['unit']}", m["ref_price"]]
+            + [m["cells"][s]["price"] if m["cells"][s]["price"] is not None else "ไม่มีราคา"
+               for s in shops]
+            + [m["lowest"] if m["lowest"] is not None else "ไม่มีราคา",
+               " / ".join(m["lowest_stores"]) or "-"] for m in data["materials"]]
+    return columns, rows
+
+
+def overview_table(data):
+    """CSV of the overview: one row per material x store price, lowest first."""
+    rows = []
+    for m in data["materials"]:
+        rows.append([m["item_name"], "ราคากลาง สนค. +VAT", f"บาท/{m['unit']}", m["ref_price"], "",
+                     m["basis"]])
+        for s, c in sorted(m["cells"].items(), key=lambda sc: (sc[1]["price"] is None,
+                                                               sc[1]["price"] or 0)):
+            rows.append([m["item_name"], s, f"บาท/{m['unit']}",
+                         c["price"] if c["price"] is not None else "ไม่มีราคา",
+                         "ต่ำสุด" if s in m["lowest_stores"] else "", c["note"] or ""])
+    return ["วัสดุ", "ราคา", "หน่วย", "บาท", "ต่ำสุด", "หมายเหตุ"], rows
+
+
+# ---------- the report contract (tests, generic screen) ----------
+
+def run(group=ALL, store=ALL, material=ALL):
+    data = dataset(group, store, material)
+    rows = [(m["item_name"], s, m["unit"], c["price"], m["ref_price"], c["gap_pct"], m["basis"],
+             c["note"] or "")
+            for m in data["materials"] for s, c in m["cells"].items() if c["price"] is not None]
+    return {
+        "columns": ["รายการ", "ร้าน", "หน่วยร้าน", "ราคาร้าน", "ราคากลาง สนค. +VAT ต่อถุง/เส้น/ก้อน",
+                    "ส่วนต่าง %", "ที่มาของการคิดราคาต่อถุง/เส้น/ก้อน", "รายละเอียดราคาร้าน"],
+        "rows": rows,
+        "insight": insight(data),
+        "note": ("แท่งเทาคือราคากลาง สนค. +VAT คิดต่อถุง/เส้น/ก้อน แท่งสีคือราคาแต่ละร้าน "
+                 "เรียงจากถูกไปแพง ร้านที่ราคาต่ำสุดมีกรอบเข้ม" if rows else ""),
+        "chart_data": data,
+    }
 
 
 def chart(result, fig):
-    """Grouped bars per item: the converted central price, then each store's price."""
-    rows = result["chart_data"]["rows"]
-    ax = fig.add_subplot(111)
-    if not rows:
-        return empty_chart(ax)
-    items = list(dict.fromkeys(r["item_name"] for r in rows))
-    shops = [s for s in stores() if any(r["store_name"] == s for r in rows)]
-    width = 0.8 / (len(shops) + 1)
-    crowded = len(items) * (len(shops) + 1) > 14
-    fig.set_size_inches(10, 4.2)
-    central = [float(next(r["tpso_per_unit"] for r in rows if r["item_name"] == i)) for i in items]
-    xs = range(len(items))
-    bars = ax.bar([x - 0.4 + width / 2 for x in xs], central, width, color=CENTRAL,
-                  edgecolor="white", linewidth=2, label="ราคากลาง สนค. +VAT")
-    _value_labels(ax, bars, central, crowded)
-    for k, shop in enumerate(shops, start=1):
-        prices = {r["item_name"]: float(r["store_price"]) for r in rows if r["store_name"] == shop}
-        values = [prices.get(i) for i in items]
-        bars = ax.bar([x - 0.4 + width * (k + 0.5) for x in xs], [v or 0 for v in values], width,
-                      color=store_color(shop), edgecolor="white", linewidth=2, label=shop)
-        _value_labels(ax, bars, values, crowded)
-    ax.margins(y=0.12)
-    ax.set_xticks(list(xs), [i.split(" (")[0][:24] for i in items])
-    ax.set_ylabel("บาท ต่อถุง/เส้น/ก้อน")
-    style_axes(ax)
-    ax.grid(False, axis="x")
-    ax.legend(fontsize=9, frameon=False, ncol=3, loc="lower left", bbox_to_anchor=(0, 1.01))
+    draw_chart(fig, result["chart_data"])
+
+
+def draw_chart(fig, data, title=None):
+    """Small multiples: one horizontal bar panel per material, own price scale.
+
+    Returns [(bar patch, info)] for hover.
+    """
+    materials = [m for m in data["materials"]]
+    if not materials:
+        empty_chart(fig.add_subplot(111), "ไม่มีราคาที่เทียบได้ตามตัวกรองที่เลือก")
+        return []
+    single = len(materials) == 1
+    bar_h = 0.42 if single else 0.3
+    heights = [len(m["cells"]) - len(m["missing"]) + 1 for m in materials]
+    fig.set_size_inches(10, sum(h * bar_h + 0.9 for h in heights) + 0.4 + (0.3 if title else 0))
+    grid = fig.add_gridspec(len(materials), 1, height_ratios=[h + 2.2 for h in heights])
+    hover = []
+    for k, m in enumerate(materials):
+        ax = fig.add_subplot(grid[k])
+        bars = [("ราคากลาง สนค. +VAT", m["ref_price"], CENTRAL, None)]
+        priced = sorted(((s, c["price"]) for s, c in m["cells"].items() if c["price"] is not None),
+                        key=lambda sp: sp[1])
+        bars += [(s, p, store_color(s), s) for s, p in priced]
+        labels = [b[0] for b in bars][::-1]
+        values = [float(b[1]) for b in bars][::-1]
+        colors = [b[2] for b in bars][::-1]
+        drawn = ax.barh(labels, values, color=colors, height=0.66, edgecolor="white",
+                        linewidth=1.5)
+        top = max(values)
+        for patch, (name, price, _, store) in zip(drawn, bars[::-1]):
+            lowest = store is not None and store in m["lowest_stores"]
+            if lowest:
+                patch.set_edgecolor(TEXT)
+                patch.set_linewidth(1.6)
+            ax.text(patch.get_width() + top * 0.01, patch.get_y() + patch.get_height() / 2,
+                    f"{price:,.2f}" + ("  ต่ำสุด" if lowest else ""), va="center", fontsize=9,
+                    color=LOWEST if lowest else TEXT, fontweight="bold" if lowest else "normal")
+            hover.append((patch, {"material": m["item_name"], "name": name, "price": price,
+                                  "unit": m["unit"], "ref": m["ref_price"], "lowest": lowest,
+                                  "note": (m["cells"][store]["note"] if store else m["basis"])}))
+        ax.set_xlim(0, top * 1.28)
+        ax.set_title(f"{m['item_name']}   ·   บาท/{m['unit']}", loc="left", fontsize=10,
+                     color=TEXT)
+        ax.set_xlabel(f"บาท/{m['unit']} (แกนของวัสดุนี้)", fontsize=8, color=MUTED)
+        if m["missing"]:
+            ax.text(1.0, -0.42, "ไม่มีราคา: " + ", ".join(m["missing"]), transform=ax.transAxes,
+                    ha="right", va="top", fontsize=8, color=MUTED)
+        style_axes(ax)
+        ax.grid(False, axis="y")
+        ax.tick_params(axis="y", length=0, labelcolor=TEXT)
+    if title:
+        fig.suptitle(title, x=0.01, ha="left", fontsize=12, color=TEXT)
+    bottom_legend(fig, None, handles=[], labels=[])
+    return hover

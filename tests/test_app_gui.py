@@ -25,6 +25,17 @@ class AppGuiImportTest(unittest.TestCase):
         for name in ("refresh", "show_tab", "reset_filters", "export_csv", "export_png"):
             self.assertTrue(callable(getattr(coverage_view.CoverageView, name)), name)
 
+    def test_section_screens_load(self):
+        import analytics
+        import insight_sections
+        sections = [r["section"] for r in analytics.REPORTS if r.get("view") == "section"]
+        self.assertEqual(sections, ["benchmark", "unit_price", "brand"])
+        for view in (insight_sections.BenchmarkView, insight_sections.UnitPriceView,
+                     insight_sections.BrandView):
+            for name in ("refresh", "show_tab", "reset_filters", "export_csv", "export_png",
+                         "draw_overview", "draw_details"):
+                self.assertTrue(callable(getattr(view, name)), (view.__name__, name))
+
     def test_formatting(self):
         import datetime
         from decimal import Decimal
