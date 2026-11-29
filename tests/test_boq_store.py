@@ -221,6 +221,20 @@ class BoqStoreTest(unittest.TestCase):
         shipped = boq_store.read_file("templates/boq_input_template.xlsx")
         self.assertEqual(shipped, ([], []))
 
+    def test_link_product(self):
+        batch_id = boq_store.create_batch("link", TEST_USER)
+        self.created.append(batch_id)
+        line_id = boq_store.add_line(batch_id, "ชื่อของผู้ใช้", "ชิ้น", 2)
+        boq_store.link_product(line_id, self.tpso["id"])
+        line = boq_store.list_lines(batch_id)[0]
+        self.assertEqual((line["product_id"], line["item_name"], line["unit"]),
+                         (self.tpso["id"], "ชื่อของผู้ใช้", "ชิ้น"))
+        with self.assertRaises(ValueError):
+            boq_store.link_product(line_id, -1)
+        boq_store.set_status(batch_id, "confirmed")
+        with self.assertRaises(ValueError):
+            boq_store.link_product(line_id, None)
+
     def test_search_products_is_read_only_lookup(self):
         word = self.tpso["product_name"].split()[0]
         found = boq_store.search_products(word, limit=5)

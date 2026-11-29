@@ -14,6 +14,10 @@ How a line gets its price (the cheapest one wins):
 Prices whose price_basis is 'estimate' (not checked against the store) are used like
 other prices but flagged, so the window can label them "ราคาประมาณ".
 
+Lines without any store price can be matched by name (similar_store_items): the
+window suggests store products with a similar name and the same unit, and links one
+only after the user confirms it.
+
 Search (find_products) ignores Thai tone marks and spaces, and also finds names that
 use a word with the same meaning (SYNONYMS), e.g. "ท่อ PVC" also finds "ท่อ พีวีซี".
 """
@@ -186,6 +190,66 @@ def find_products(text, limit=8):
     store_count = sum(1 for r in rows if r["source"] == "RETAIL")
     return {"rows": rows[:max(int(limit), 0)], "total": len(rows), "store_count": store_count,
             "tpso_count": len(rows) - store_count, "synonyms": used}
+
+
+# ---------- similar store items (suggestions; the user confirms) ----------
+
+SIMILAR_MIN_SCORE = 0.25  # below this a suggestion is more likely wrong than right
+_SIZE = re.compile(r"(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)")
+
+
+def _similar_form(text):
+    """normalize() plus sizes written the same way (60×60, 60 x 60 -> 60x60)."""
+    text = _SIZE.sub(lambda m: f"{m.group(1)}x{m.group(2)}", str(text or "").lower())
+    return normalize(text)
+
+
+def _trigrams(text):
+    text = _similar_form(text)
+    return {text[i:i + 3] for i in range(max(len(text) - 2, 0))} or ({text} if text else set())
+
+
+def similarity(a, b):
+    """0..1 from the 3-letter pieces two names share: the average of Jaccard (shared /
+    all) and coverage of the BOQ text a (shared / pieces of a), so a short BOQ name is
+    not penalised for the store's longer product name."""
+    first, second = _trigrams(a), _trigrams(b)
+    if not first or not second:
+        return 0.0
+    shared = len(first & second)
+    return (shared / len(first | second) + shared / len(first)) / 2
+
+
+def similar_store_items(name, unit, note=None, limit=3, min_score=SIMILAR_MIN_SCORE):
+    """Store products whose name looks like a BOQ line, for the user to confirm.
+
+    Only products sold in the same unit as the line (otherwise prices cannot be
+    compared) and with at least one store price. One suggestion per item (item_id):
+    product_id is that item's cheapest store row, which links the line to every
+    store's price of the item. Best match first.
+    """
+    text = " ".join(part for part in (name, note) if part)
+    forms = [form for form, _ in expand_query(_similar_form(text))]  # PVC = พีวีซี, ...
+    rows = query(
+        "SELECT id, store_name, item_id, product_name, unit, price, price_basis"
+        " FROM master_product WHERE source = 'RETAIL' AND price IS NOT NULL AND unit = %s"
+        " AND item_id IS NOT NULL ORDER BY id", (str(unit or "").strip(),))
+    items = {}
+    for row in rows:
+        items.setdefault(row["item_id"], []).append(row)
+    found = []
+    for item_rows in items.values():
+        cheapest = min(item_rows, key=lambda r: (r["price"], r["id"]))
+        score = max(similarity(form, cheapest["product_name"]) for form in forms)
+        if score >= min_score:
+            found.append({
+                "product_id": cheapest["id"], "item_id": cheapest["item_id"],
+                "name": cheapest["product_name"], "unit": cheapest["unit"], "score": score,
+                "store_count": len({r["store_name"] for r in item_rows}),
+                "min_price": cheapest["price"],
+                "estimate_only": all(r["price_basis"] == ESTIMATE_BASIS for r in item_rows)})
+    found.sort(key=lambda f: (-f["score"], f["min_price"]))
+    return found[:max(int(limit), 0)]
 
 
 # ---------- pricing ----------

@@ -216,6 +216,19 @@ def update_line(line_id, item_name, unit, quantity, unit_price=None, product_id=
              values["unit"])
 
 
+def link_product(line_id, product_id):
+    """Link a line to a price product (e.g. a store product the user picked as similar).
+
+    Only product_id changes; the line's own name, unit and quantity stay as typed.
+    """
+    batch_id = _batch_of_line(line_id)
+    _require_editable(batch_id)
+    _check_product(product_id)
+    _execute("UPDATE user_input_line SET product_id = %s WHERE line_id = %s",
+             (product_id, line_id))
+    log.info("line %s linked to product %s", line_id, product_id)
+
+
 def delete_line(line_id):
     batch_id = _batch_of_line(line_id)
     _require_editable(batch_id)
