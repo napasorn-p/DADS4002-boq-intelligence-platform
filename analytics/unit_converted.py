@@ -50,17 +50,17 @@ def run(group=ALL, store=ALL):
     for r in rows:  # cheapest store per item (rows are ordered by gap within each item)
         best.setdefault(r["item_name"], r)
     return {
-        "columns": ["รายการ", "ร้าน", "หน่วยร้าน", "ราคาร้าน", "ราคากลาง +VAT ต่อหน่วยร้าน",
-                    "ส่วนต่าง %", "ที่มาของการแปลงหน่วย", "รายละเอียดราคาร้าน"],
+        "columns": ["รายการ", "ร้าน", "หน่วยร้าน", "ราคาร้าน", "ราคากลาง สนค. +VAT ต่อถุง/เส้น/ก้อน",
+                    "ส่วนต่าง %", "ที่มาของการคิดราคาต่อถุง/เส้น/ก้อน", "รายละเอียดราคาร้าน"],
         "rows": [(r["item_name"], r["store_name"], r["unit"], r["store_price"],
                   r["tpso_per_unit"], r["gap_pct"], CONVERSIONS[r["item_id"]][2], r["note"] or "")
                  for r in rows],
-        "insight": (f"แปลงหน่วยแล้ว {len(cheaper)} จาก {len(rows)} ราคาร้านถูกกว่าราคากลาง สนค. +VAT; "
-                    "ร้านที่ถูกที่สุด: " + ", ".join(
+        "insight": (f"เทียบราคาต่อถุง/เส้น/ก้อน ร้านค้าถูกกว่าราคากลาง สนค. +VAT {len(cheaper)} จาก "
+                    f"{len(rows)} ราคา; ร้านที่ถูกที่สุด: " + ", ".join(
                         f"{name.split(' (')[0]} → {r['store_name']} ({r['gap_pct']:+}%)"
                         for name, r in best.items())
                     if rows else "ไม่มีรายการตาม filter ที่เลือก"),
-        "note": ("แท่งสีเทาคือราคากลาง สนค. +VAT ที่แปลงเป็นหน่วยเดียวกับร้าน (ถุง/เส้น/ก้อน) "
+        "note": ("แท่งสีเทาคือราคากลาง สนค. +VAT คิดต่อถุง/เส้น/ก้อน เท่ากับที่ร้านขาย "
                  "แท่งสีคือราคาแต่ละร้าน แท่งสีที่ต่ำกว่าแท่งเทา = ร้านนั้นขายถูกกว่าราคากลาง"
                  if rows else ""),
         "chart_data": {"rows": rows},
@@ -88,7 +88,7 @@ def chart(result, fig):
     central = [float(next(r["tpso_per_unit"] for r in rows if r["item_name"] == i)) for i in items]
     xs = range(len(items))
     bars = ax.bar([x - 0.4 + width / 2 for x in xs], central, width, color=CENTRAL,
-                  edgecolor="white", linewidth=2, label="ราคากลาง +VAT (แปลงหน่วย)")
+                  edgecolor="white", linewidth=2, label="ราคากลาง สนค. +VAT")
     _value_labels(ax, bars, central, crowded)
     for k, shop in enumerate(shops, start=1):
         prices = {r["item_name"]: float(r["store_price"]) for r in rows if r["store_name"] == shop}
@@ -98,7 +98,7 @@ def chart(result, fig):
         _value_labels(ax, bars, values, crowded)
     ax.margins(y=0.12)
     ax.set_xticks(list(xs), [i.split(" (")[0][:24] for i in items])
-    ax.set_ylabel("บาท ต่อหน่วยร้าน")
+    ax.set_ylabel("บาท ต่อถุง/เส้น/ก้อน")
     style_axes(ax)
     ax.grid(False, axis="x")
     ax.legend(fontsize=9, frameon=False, ncol=3, loc="lower left", bbox_to_anchor=(0, 1.01))

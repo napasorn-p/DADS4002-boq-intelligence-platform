@@ -134,10 +134,60 @@ def label(parent, text="", font="base", fg="text", bg="card", **kwargs):
                     **kwargs)
 
 
+# Characters that belong to the letter before them (Thai vowels written after or
+# above/below, tone marks, ๆ): a line may never start with one of these.
+JOINS_PREVIOUS = set("ะัาำิีึืฺุู็่้๊๋์ํ๎ๅๆ")
+
+
+def wrap_text(text, font, width):
+    """Break text into lines no wider than width pixels, at spaces where possible and
+    otherwise between whole Thai letters (a letter with its vowels and tone marks).
+
+    Tk's own wrapping (wraplength) can split a Thai letter from its vowel or tone
+    mark, which Windows then draws apart as "ร ้าน"; lines made here never do that.
+    """
+    lines = []
+    for paragraph in text.split("\n"):
+        line = ""
+        for word in paragraph.split(" "):
+            candidate = f"{line} {word}" if line else word
+            if font.measure(candidate) <= width:
+                line = candidate
+                continue
+            if line:
+                lines.append(line)
+            line = ""
+            for char in word:  # a word longer than the line: break between letters
+                if line and char not in JOINS_PREVIOUS and font.measure(line + char) > width:
+                    lines.append(line)
+                    line = ""
+                line += char
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def para(parent, text, font="base", fg="muted", bg="card", **kwargs):
-    """A label that wraps to the width it is given."""
+    """A label that wraps to the width it is given. Change its text with set_text()."""
     widget = label(parent, text, font, fg, bg, **kwargs)
-    widget.bind("<Configure>", lambda e: widget.configure(wraplength=max(e.width - 4, 80)))
+    state = {"text": text, "width": None}
+
+    def rewrap(width=None):
+        state["width"] = width or state["width"]
+        if state["width"]:
+            widget.configure(text=wrap_text(state["text"], FONT[font], state["width"]))
+
+    def on_resize(event):
+        width = max(event.width - 4, 80)
+        if width != state["width"]:
+            rewrap(width)
+
+    def set_text(new_text):
+        state["text"] = new_text
+        widget.configure(text=new_text)
+        rewrap()
+
+    widget.set_text = set_text
+    widget.bind("<Configure>", on_resize)
     return widget
 
 
@@ -837,8 +887,8 @@ class App(tk.Tk):
             text=f"รวมทั้งหมด (มีราคา {len(priced)} จาก {len(self.lines)} รายการ)")
         self.total_value.configure(text=baht(total))
         retrieved = thai_date(self.info.get("retrieved"))
-        self.list_note.configure(
-            text=f"ราคาร้านค้าเก็บเมื่อ {retrieved} รวม VAT แล้ว · ราคากลาง สนค. "
+        self.list_note.set_text(
+            f"ราคาร้านค้าเก็บเมื่อ {retrieved} รวม VAT แล้ว · ราคากลาง สนค. "
                  f"เดือน {thai_period(self.info.get('tpso_period'))} บวก VAT 7% · "
                  "ยังไม่รวมค่าขนส่ง")
 
@@ -1278,6 +1328,9 @@ class App(tk.Tk):
         if result["note"]:
             label(content, "Note", "bold").pack(anchor="w", pady=(6, 0))
             para(content, result["note"], "base", "muted").pack(fill="x", pady=(0, 10))
+        if result.get("items"):
+            label(content, "วัสดุที่นับ", "bold").pack(anchor="w", pady=(0, 0))
+            para(content, result["items"], "base", "muted").pack(fill="x", pady=(0, 10))
         if not report.get("table", True):  # the table can still be saved as CSV
             return
         columns = result["columns"]

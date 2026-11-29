@@ -34,7 +34,9 @@ def _grouped():
 
 def filters():
     return [
-        {"key": "group", "label": "กลุ่มสินค้า", "options": [ALL] + [name for name, _ in GROUPS]},
+        {"key": "group", "label": "กลุ่มสินค้า", "options": [ALL] + [r["grp"] for r in query(
+            f"SELECT grp FROM ({_grouped()}) x GROUP BY grp HAVING COUNT(*) >= {MIN_ITEMS}"
+            " ORDER BY MAX(priceCur) / MIN(priceCur) DESC")]},
         {"key": "scale", "label": "แกนกราฟ", "options": SCALES},
     ]
 

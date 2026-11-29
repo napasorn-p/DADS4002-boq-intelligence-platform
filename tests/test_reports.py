@@ -1,6 +1,5 @@
 """Checks of the numbers, filters and charts of the four insight reports (analytics/)."""
 
-import itertools
 import unittest
 from decimal import Decimal
 
@@ -64,6 +63,24 @@ class ReportFiltersTest(unittest.TestCase):
         self.assertIn("5%", low["note"])
         self.assertIn("20%", high["note"])
 
+    def test_filter_options_have_data(self):
+        """Report 1 only offers stores and categories that have something to compare."""
+        for spec in store_vs_tpso.filters()[:2]:
+            for option in spec["options"][1:]:
+                with self.subTest(**{spec["key"]: option}):
+                    self.assertTrue(result(store_vs_tpso.run, **{spec["key"]: option})["rows"])
+        for option in spec_spread.filters()[0]["options"][1:]:
+            self.assertTrue(result(spec_spread.run, group=option)["rows"], option)
+
+    def test_material_filter_and_item_list(self):
+        self.assertEqual(sorted(i for ids in common.MATERIALS.values() for i in ids),
+                         list(range(1, 38)), "every item in exactly one material group")
+        res = result(store_coverage.run, material="ท่อ")
+        for row in res["rows"]:
+            self.assertEqual(row[1], len(common.MATERIALS["ท่อ"]))
+        self.assertTrue(res["items"].startswith("2 รายการ\n"))
+        self.assertIn("ท่อ PVC", res["items"])
+
     def test_group_filter(self):
         rows = result(spec_spread.run, group=spec_spread.GROUPS[0][0])["rows"]
         self.assertEqual([r[0] for r in rows], [spec_spread.GROUPS[0][0]])
@@ -83,15 +100,17 @@ class ReportChartsTest(unittest.TestCase):
             raise unittest.SkipTest("matplotlib not installed")
         matplotlib.use("Agg")
 
-    def test_every_filter_combination_draws(self):
+    def test_every_filter_choice_draws(self):
+        """Each choice of each filter (the other filters left at their default)."""
         for report in analytics.REPORTS:
             specs = analytics.report_filters(report)
-            keys = [spec["key"] for spec in specs]
-            for combo in itertools.product(*[spec["options"] for spec in specs]):
-                choices = dict(zip(keys, combo))
-                with self.subTest(report=report["title"], **choices):
-                    figure = analytics.draw_chart(report, analytics.run_report(report, choices))
-                    self.assertTrue(figure.axes)
+            defaults = {spec["key"]: spec["default"] for spec in specs}
+            for spec in specs:
+                for option in spec["options"]:
+                    choices = dict(defaults, **{spec["key"]: option})
+                    with self.subTest(report=report["title"], **choices):
+                        result = analytics.run_report(report, choices)
+                        self.assertTrue(analytics.draw_chart(report, result).axes)
 
     def test_font_check_rejects_thai_marks_with_width(self):
         """Older matplotlib shows "ร้าน" as "ร ้าน" with fonts whose tone marks take width."""

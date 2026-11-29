@@ -18,9 +18,13 @@ PAIRS = """
 
 
 def filters():
+    """Only stores and categories that have at least one item to compare."""
+    found = query("SELECT r.store_name, r.category" + PAIRS)
     return [
-        {"key": "store", "label": "ร้าน", "options": [ALL] + stores()},
-        {"key": "category", "label": "หมวด", "options": [ALL] + categories()},
+        {"key": "store", "label": "ร้าน",
+         "options": [ALL] + [s for s in stores() if any(f["store_name"] == s for f in found)]},
+        {"key": "category", "label": "หมวด",
+         "options": [ALL] + [c for c in categories() if any(f["category"] == c for f in found)]},
         {"key": "threshold", "label": "เกณฑ์ต่อรอง (%)", "options": THRESHOLDS, "default": "10"},
     ]
 
