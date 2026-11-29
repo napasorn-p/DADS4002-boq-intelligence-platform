@@ -35,6 +35,19 @@ class PriceLineTest(unittest.TestCase):
         self.assertEqual(result["total"], Decimal("1243.90"))
         self.assertEqual(result["store_count_priced"], 2)
 
+    def test_estimate_price_is_flagged(self):
+        rows = [retail("ร้าน A", "100"), dict(retail("ร้าน B", "90"), price_basis="estimate")]
+        result = boq_pricing.price_line(line(), rows, None, STORES)
+        self.assertEqual([s["estimate"] for s in result["stores"]], [False, True])
+        self.assertEqual(result["best"]["label"], "ร้าน B")  # estimates still count
+
+    def test_normalize_and_expand(self):
+        self.assertEqual(boq_pricing.normalize("ก๊อก น้ำ"), boq_pricing.normalize("ก็อกน้ำ"))
+        self.assertEqual(boq_pricing.normalize(" PVC "), "pvc")
+        forms = [form for form, _ in boq_pricing.expand_query("ท่อ PVC")]
+        self.assertEqual(forms[0], boq_pricing.normalize("ท่อ PVC"))
+        self.assertIn(boq_pricing.normalize("ท่อพีวีซี"), forms)
+
     def test_store_without_price_shows_status(self):
         result = boq_pricing.price_line(
             line(), [retail("ร้าน A", "139"), retail("ร้าน B", None, availability="quote_only")],
@@ -104,6 +117,36 @@ class PricedLinesDatabaseTest(unittest.TestCase):
         self.assertEqual(result["best"]["price"], min(p["price"] for p in prices))
         self.assertEqual(result["store_count_priced"], len(prices))
         self.assertEqual(result["total"], 2 * result["best"]["price"])
+
+    def test_find_products(self):
+        result = boq_pricing.find_products("ปูน", limit=3)
+        self.assertLessEqual(len(result["rows"]), 3)
+        self.assertEqual(result["total"], result["store_count"] + result["tpso_count"])
+        sources = [r["source"] for r in result["rows"]]
+        self.assertEqual(sources, sorted(sources, key=lambda s: s != "RETAIL"))  # stores first
+        self.assertEqual(boq_pricing.find_products("  ")["total"], 0)
+
+    def test_search_ignores_tone_marks(self):
+        a = boq_pricing.find_products("ก๊อกน้ำ", limit=50)
+        b = boq_pricing.find_products("ก็อก น้ำ", limit=50)
+        self.assertEqual([r["id"] for r in a["rows"]], [r["id"] for r in b["rows"]])
+
+    def test_search_uses_synonyms(self):
+        direct = boq_pricing.find_products("พีวีซี", limit=1)["total"]
+        if direct == 0:
+            self.skipTest("no พีวีซี products loaded")
+        result = boq_pricing.find_products("ท่อ PVC", limit=1)
+        self.assertGreater(result["total"], boq_pricing.find_products("ท่อ PVC น้ำดี")["total"])
+        self.assertIn("พีวีซี", result["synonyms"])
+
+    def test_estimate_stores(self):
+        estimated = boq_pricing.estimate_stores()
+        self.assertTrue(estimated <= set(boq_pricing.stores()))
+        for store in estimated:
+            rows = query("SELECT COUNT(*) AS n FROM master_product WHERE source = 'RETAIL'"
+                         " AND store_name = %s AND price IS NOT NULL"
+                         " AND NOT (price_basis <=> 'estimate')", (store,))
+            self.assertEqual(rows[0]["n"], 0, store)
 
     def test_search_materials(self):
         rows, _more = boq_pricing.search_materials("ปูน", limit=3)

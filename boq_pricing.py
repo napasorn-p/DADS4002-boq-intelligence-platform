@@ -10,7 +10,15 @@ How a line gets its price (the cheapest one wins):
      counts only when its unit is the line's unit.
   2. Otherwise, a line linked to a TPSO product uses the TPSO price + VAT 7%.
   3. Otherwise, the unit price the user typed (for example from a CSV file).
+
+Prices whose price_basis is 'estimate' (not checked against the store) are used like
+other prices but flagged, so the window can label them "ราคาประมาณ".
+
+Search (find_products) ignores Thai tone marks and spaces, and also finds names that
+use a word with the same meaning (SYNONYMS), e.g. "ท่อ PVC" also finds "ท่อ พีวีซี".
 """
+
+import re
 
 from decimal import Decimal
 
@@ -21,6 +29,8 @@ CENT = Decimal("0.01")
 TPSO_LABEL = "ราคากลาง สนค."
 TYPED_LABEL = "ราคาที่กรอก"
 NO_CATEGORY = "อื่น ๆ"
+ESTIMATE_BASIS = "estimate"
+ESTIMATE_LABEL = "ราคาประมาณ"
 AVAILABILITY_TH = {"not_sold": "ร้านนี้ไม่ขาย", "quote_only": "ต้องขอใบเสนอราคา",
                    "not_found": "ไม่พบสินค้า"}
 
@@ -36,6 +46,16 @@ def stores():
     rows = query("SELECT store_name FROM master_product WHERE source = 'RETAIL'"
                  " GROUP BY store_name ORDER BY MIN(id)")
     return [row["store_name"] for row in rows]
+
+
+def estimate_stores():
+    """Stores whose every price is an estimate (price_basis = 'estimate')."""
+    rows = query("SELECT store_name FROM master_product WHERE source = 'RETAIL'"
+                 " GROUP BY store_name"
+                 " HAVING SUM(price IS NOT NULL) > 0"
+                 " AND SUM(price IS NOT NULL AND NOT (price_basis <=> %s)) = 0",
+                 (ESTIMATE_BASIS,))
+    return {row["store_name"] for row in rows}
 
 
 def source_info():
@@ -62,6 +82,110 @@ def search_materials(text, limit=8):
         " FROM master_product WHERE product_name LIKE %s AND price IS NOT NULL"
         " ORDER BY price, id LIMIT %s", (f"%{text}%", int(limit) + 1))
     return rows[:limit], len(rows) > limit
+
+
+# ---------- search ----------
+
+# Words that mean the same thing in material names (English / Thai / spellings / trade names).
+SYNONYMS = (
+    ("PVC", "พีวีซี"), ("UPVC", "ยูพีวีซี"), ("HDPE", "เอชดีพีอี"), ("PPR", "พีพีอาร์"),
+    ("LED", "แอลอีดี"), ("ก๊อก", "วาล์ว", "faucet"), ("สุขภัณฑ์", "ชักโครก", "โถส้วม"),
+    ("อ่างล้างหน้า", "อ่างล้างมือ", "ลาวาโบ"), ("ฝักบัว", "shower"),
+    ("ถังเก็บน้ำ", "แท็งก์น้ำ", "แทงค์น้ำ"),
+    ("อิฐมวลเบา", "คอนกรีตมวลเบา", "บล็อกมวลเบา", "มวลเบา"), ("บล็อก", "บล็อค"),
+    ("ปูนซีเมนต์", "ซีเมนต์", "cement"), ("คอนกรีตผสมเสร็จ", "ปูนผสมเสร็จ", "readymix", "ready mix"),
+    ("ยิปซั่ม", "ยิปซัม", "gypsum"), ("เมทัลชีท", "เมทัลชีต", "metal sheet"),
+    ("แกรนิตโต้", "แกรนิโต้", "granito"), ("อะคริลิก", "อะคริลิค", "อะครีลิค", "acrylic"),
+    ("ทินเนอร์", "thinner"),
+    ("เหล็กข้ออ้อย", "เหล็กเส้นกลมผิวข้ออ้อย", "เหล็กเส้นข้ออ้อย"), ("ข้ออ้อย", "SD40", "SD.40", "DB"),
+    ("เหล็กเส้นกลม", "เหล็กเส้นกลมผิวเรียบ", "เหล็กกลม"), ("SR24", "SR.24", "RB"),
+    ("ตะปู", "nail"), ("สกรู", "screw"), ("น็อต", "nut"), ("ไม้อัด", "plywood"),
+    ("ใยแก้ว", "ฉนวน", "insulation"),
+)
+_MARKS = re.compile("[\u0E47-\u0E4C]")
+_SPACES = re.compile(r"\s+")
+_catalogue_rows = None
+
+
+def normalize(text):
+    """Search form of a name: lower case, no spaces, no Thai tone marks / ไม้ไต่คู้ / การันต์.
+
+    So ก๊อก, ก็อก, ก้อก and "ก๊อก น้ำ" all match "ก๊อกน้ำ".
+    """
+    text = str(text or "").lower().replace("\u0e4d\u0e32", "\u0e33")
+    return _SPACES.sub("", _MARKS.sub("", text))
+
+
+def expand_query(text):
+    """[(search form, word used)]: the query first, then versions with a known word
+    swapped for a word with the same meaning (word used is that new word)."""
+    out = [(normalize(text), "")]
+    for group in SYNONYMS:
+        words = [(normalize(word), word) for word in group]
+        for current, _label in list(out):
+            for word, _ in words:
+                if len(word) >= 2 and word in current:
+                    for alt, alt_label in words:
+                        variant = current.replace(word, alt)
+                        if all(variant != v for v, _ in out) and len(out) < 40:
+                            out.append((variant, alt_label))
+    return out
+
+
+def _catalogue():
+    """Every priced product (TPSO and stores), read once; the price tables do not change
+    while the program runs."""
+    global _catalogue_rows
+    if _catalogue_rows is None:
+        rows = query(
+            "SELECT id, source, store_name, item_id, category, product_name, unit, price,"
+            " price_basis FROM master_product WHERE price IS NOT NULL ORDER BY id")
+        for row in rows:
+            row["search_name"] = normalize(row["product_name"])
+            row["raw_name"] = row["product_name"].lower()
+        _catalogue_rows = rows
+    return _catalogue_rows
+
+
+def clear_search_cache():
+    global _catalogue_rows
+    _catalogue_rows = None
+
+
+def find_products(text, limit=8):
+    """Priced products matching text, best matches first.
+
+    Order: store prices before TPSO; names containing the query itself before names
+    found only through a synonym; exact spelling before tone-mark-free matches; names
+    that start with the query; then cheaper first.
+
+    Returns {"rows", "total", "store_count", "tpso_count", "synonyms"}: rows has at most
+    `limit` items; synonyms lists the words used through SYNONYMS that found something.
+    """
+    query_form = normalize(text)
+    empty = {"rows": [], "total": 0, "store_count": 0, "tpso_count": 0, "synonyms": []}
+    if not query_form:
+        return empty
+    raw = str(text).strip().lower()
+    alternatives = expand_query(text)[1:]
+    matched, used = [], []
+    for row in _catalogue():
+        name = row["search_name"]
+        direct = query_form in name
+        found_by = [label for alt, label in alternatives if alt in name]
+        if not direct and not found_by:
+            continue
+        for label in found_by:
+            if label not in used:
+                used.append(label)
+        matched.append((0 if row["source"] == "RETAIL" else 1, 0 if direct else 1,
+                        0 if raw in row["raw_name"] else 1, 0 if name.startswith(query_form) else 1,
+                        row["price"], row["id"], row))
+    matched.sort(key=lambda m: m[:6])
+    rows = [m[-1] for m in matched]
+    store_count = sum(1 for r in rows if r["source"] == "RETAIL")
+    return {"rows": rows[:max(int(limit), 0)], "total": len(rows), "store_count": store_count,
+            "tpso_count": len(rows) - store_count, "synonyms": used}
 
 
 # ---------- pricing ----------
@@ -105,7 +229,7 @@ def price_line(line, retail_rows, tpso_row, store_names):
         rows = [r for r in retail_rows if r["store_name"] == store]
         priced = [r for r in rows if r["price"] is not None]
         row = min(priced, key=lambda r: r["price"]) if priced else (rows[0] if rows else None)
-        entry = {"store": store, "price": None, "status": "", "note": ""}
+        entry = {"store": store, "price": None, "status": "", "note": "", "estimate": False}
         if row is None:
             entry["status"] = "ไม่มีข้อมูลจากร้านนี้"
         elif row["price"] is None:
@@ -116,6 +240,7 @@ def price_line(line, retail_rows, tpso_row, store_names):
         else:
             entry["price"] = row["price"]
             entry["note"] = row["note"] or ""
+            entry["estimate"] = row.get("price_basis") == ESTIMATE_BASIS
         per_store.append(entry)
 
     tpso = None
@@ -199,7 +324,8 @@ def _retail_rows(item_ids, codes):
     if not conditions:
         return []
     return query(
-        "SELECT id, store_name, item_id, commodity_code, unit, price, availability, note"
+        "SELECT id, store_name, item_id, commodity_code, unit, price, availability, note,"
+        " price_basis"
         " FROM master_product WHERE source = 'RETAIL' AND (" + " OR ".join(conditions) + ")"
         " ORDER BY id", tuple(params))
 
