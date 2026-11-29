@@ -1,0 +1,28 @@
+"""The GUI module loads and has its main pieces. Skipped where Python has no Tkinter."""
+
+import importlib.util
+import unittest
+
+
+@unittest.skipIf(importlib.util.find_spec("tkinter") is None, "Tkinter not installed")
+class AppGuiImportTest(unittest.TestCase):
+    def test_module_loads(self):
+        import app_gui
+        for name in ("show_tab", "new_batch", "import_csv", "add_product", "save_quantity",
+                     "delete_line", "undo_delete", "delete_batch", "toggle_confirm",
+                     "render_insight"):
+            self.assertTrue(callable(getattr(app_gui.App, name)), name)
+
+    def test_formatting(self):
+        import datetime
+        from decimal import Decimal
+        import app_gui
+        self.assertEqual(app_gui.baht(Decimal("1234.5")), "฿1,234.50")
+        self.assertEqual(app_gui.baht(None), "—")
+        self.assertEqual(app_gui.number(Decimal("25.00")), "25")
+        self.assertEqual(app_gui.thai_period("2569-10"), "ต.ค. 2569")
+        self.assertEqual(app_gui.thai_date(datetime.date(2026, 11, 28)), "28 พ.ย. 2569")
+
+
+if __name__ == "__main__":
+    unittest.main()
