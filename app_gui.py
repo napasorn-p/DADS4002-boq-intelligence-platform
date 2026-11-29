@@ -76,6 +76,14 @@ FONT = {}  # filled in App._setup_fonts (fonts need a Tk window first)
 
 # ---------- formatting ----------
 
+def conversion_text(original_price, original_unit, how, assumed=False):
+    """'แปลงหน่วยจาก ฿2,827.67 / ตัน (ถุง 50 กก. = 0.05 ตัน)' for a converted price."""
+    text = f"แปลงหน่วยจาก {baht(original_price)} / {original_unit}"
+    if how:
+        text += f" ({how}{' · ตรวจสอบเอง' if assumed else ''})"
+    return text
+
+
 def baht(value, digits=2):
     return "—" if value is None else f"฿{value:,.{digits}f}"
 
@@ -967,6 +975,10 @@ class App(tk.Tk):
                 has = store["price"] is not None
                 note = store["note"] if has else (store["status"] + (
                     f" · {store['note']}" if store["note"] else ""))
+                if has and store.get("converted"):
+                    original_price, original_unit = store["original"]
+                    note = (conversion_text(original_price, original_unit, store["converted"],
+                                            store.get("assumed")) + (f" · {note}" if note else ""))
                 title = store["store"] + (f" · {boq_pricing.ESTIMATE_LABEL}"
                                           if store.get("estimate") else "")
                 boxes.append((title, note,
@@ -974,7 +986,11 @@ class App(tk.Tk):
                               bool(best and best["kind"] == "store"
                                    and best["label"] == store["store"])))
         if best and best["kind"] == "tpso":
-            boxes.append(("ราคากลาง สนค. รวม VAT 7%", "ยังไม่มีราคาร้านค้าสำหรับสินค้านี้",
+            note = "ยังไม่มีราคาร้านค้าสำหรับสินค้านี้"
+            if best.get("converted"):
+                note = (conversion_text(line["tpso"]["price_vat"], line["tpso"]["unit"],
+                                        best["converted"], best.get("assumed")) + " · " + note)
+            boxes.append(("ราคากลาง สนค. รวม VAT 7%", note,
                           f"{baht(best['price'])} / {line['unit']}", True))
         elif best and best["kind"] == "typed":
             boxes.append(("ราคาที่กรอก", "ราคาต่อหน่วยจากไฟล์ที่อัปโหลด หรือที่กรอกไว้",
@@ -997,8 +1013,13 @@ class App(tk.Tk):
         elif tpso is None:
             text = "ไม่มีราคากลาง สนค. สำหรับรายการนี้"
         else:
-            text = (f"ราคากลาง สนค. รวม VAT: {baht(tpso['price_vat'])} / {tpso['unit']}"
-                    f" · {tpso['name']}")
+            text = f"ราคากลาง สนค. รวม VAT: {baht(tpso['price_vat'])} / {tpso['unit']}"
+            if tpso.get("line_price") is not None and tpso.get("converted"):
+                text += (f" = {baht(tpso['line_price'])} / {line['unit']} ({tpso['converted']}"
+                         f"{' · ตรวจสอบเอง' if tpso.get('assumed') else ''})")
+            elif tpso.get("line_price") is None:
+                text += f" (แปลงเป็น{line['unit']}ไม่ได้)"
+            text += f" · {tpso['name']}"
         para(detail, text, "small", "muted").pack(fill="x", pady=(4, 0))
         if line["store_count_priced"] == 0:
             self._render_similar(detail, line)
@@ -1012,10 +1033,10 @@ class App(tk.Tk):
         box = tk.Frame(detail, bg=C["card"], highlightthickness=1,
                        highlightbackground=C["border"], padx=14, pady=10)
         box.pack(fill="x", pady=(10, 0))
-        label(box, "สินค้าร้านค้าที่ชื่อใกล้เคียง (หน่วยเดียวกัน)", "bold").pack(anchor="w")
+        label(box, f"สินค้าร้านค้าที่ชื่อใกล้เคียง (ราคาแปลงเป็นหน่วย{line['unit']}ของรายการ)", "bold").pack(anchor="w")
         if not found:
-            para(box, f"ยังไม่มีสินค้าใกล้เคียงที่ร้านค้าขายเป็น{line['unit']} "
-                      "จึงยังเทียบราคาระหว่างร้านไม่ได้", "small").pack(fill="x", pady=(2, 0))
+            para(box, "ยังไม่มีสินค้าร้านค้าที่ชื่อใกล้เคียง จึงยังเทียบราคาระหว่างร้านไม่ได้",
+                 "small").pack(fill="x", pady=(2, 0))
             return
         para(box, "ตรวจให้แน่ใจว่าเป็นสินค้าเดียวกันก่อนกด \"ใช้สินค้านี้เทียบ\" "
                   "ระบบจะใช้ราคาของทุกร้านที่ขายสินค้านั้น", "small").pack(fill="x", pady=(2, 6))
@@ -1027,7 +1048,14 @@ class App(tk.Tk):
             texts.grid(row=0, column=0, sticky="we")
             para(texts, item["name"], "bold", "text").pack(fill="x")
             info = (f"มีราคา {item['store_count']} ร้าน · เริ่ม {baht(item['min_price'])} / "
-                    f"{item['unit']} · ชื่อคล้ายกัน {item['score'] * 100:.0f}%")
+                    f"{item['unit']}")
+            if not item["same_unit"]:
+                if item["line_price"] is None:
+                    info += f" (แปลงเป็น{line['unit']}ไม่ได้ จึงยังเทียบราคาไม่ได้)"
+                else:
+                    info += (f" = {baht(item['line_price'])} / {line['unit']}"
+                             f" ({item['converted']}{' · ตรวจสอบเอง' if item['assumed'] else ''})")
+            info += f" · ชื่อคล้ายกัน {item['score'] * 100:.0f}%"
             if item["estimate_only"]:
                 info += f" · {boq_pricing.ESTIMATE_LABEL}"
             label(texts, info, "small", "muted").pack(anchor="w")
@@ -1186,8 +1214,11 @@ class App(tk.Tk):
                             and line["best"]["label"] == store["store"])
                     label(cell, baht(store["price"]), "bold" if wins else "base",
                           "teal" if wins else "text", anchor="e").pack(fill="x")
-                    if store.get("estimate"):
-                        label(cell, boq_pricing.ESTIMATE_LABEL, "small", "muted",
+                    marks = [boq_pricing.ESTIMATE_LABEL] if store.get("estimate") else []
+                    if store.get("converted"):
+                        marks.append(f"แปลงจาก{store['original'][1]}")
+                    if marks:
+                        label(cell, " · ".join(marks), "small", "muted",
                               anchor="e").pack(fill="x")
                 else:
                     label(cell, "—", "base", "none", anchor="e").pack(fill="x")
