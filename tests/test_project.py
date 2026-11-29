@@ -87,7 +87,7 @@ class ReportsTest(unittest.TestCase):
             with self.subTest(report=report["title"]):
                 result = analytics.run_report(report)
                 self.assertTrue(result["insight"], "write the insight found in the data")
-                self.assertTrue(result["action"], "write the action plan")
+                self.assertTrue(result["note"], "write a short note on reading the chart")
 
     def test_run_report_rejects_a_broken_report(self):
         broken = {"title": "t", "run": lambda: {"columns": ["a", "b"], "rows": [(1,)]}}
@@ -96,6 +96,7 @@ class ReportsTest(unittest.TestCase):
         good = {"title": "t", "run": lambda: {"columns": ["a"], "rows": [[1]],
                                               "insight": "i", "action": "a"}}
         self.assertEqual(analytics.run_report(good)["rows"], [(1,)])
+        self.assertEqual(analytics.run_report(good)["note"], "a", "old 'action' key still shown")
 
 
 class ImportDataTest(unittest.TestCase):
