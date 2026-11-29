@@ -16,6 +16,15 @@ class AppGuiImportTest(unittest.TestCase):
             self.assertTrue(callable(getattr(app_gui.App, name)), name)
         self.assertTrue(callable(app_gui.open_window), "main.py opens the window with this")
 
+    def test_coverage_screen_loads(self):
+        import analytics
+        import coverage_view
+        self.assertTrue(callable(coverage_view.CoverageView))
+        views = [r for r in analytics.REPORTS if r.get("view") == "coverage"]
+        self.assertEqual(len(views), 1, "insight 3 uses its own screen")
+        for name in ("refresh", "show_tab", "reset_filters", "export_csv", "export_png"):
+            self.assertTrue(callable(getattr(coverage_view.CoverageView, name)), name)
+
     def test_formatting(self):
         import datetime
         from decimal import Decimal

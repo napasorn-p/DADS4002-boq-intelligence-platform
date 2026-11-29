@@ -36,7 +36,8 @@ Each team member writes at least one report (one insight each, see the course br
        ]
 
    "filters" and "chart" are optional. Add "table": False to hide the result table
-   under the chart (the table can still be saved as CSV).
+   under the chart (the table can still be saved as CSV). "view": "coverage" gives a
+   report its own screen (coverage_view.py) instead of the standard card.
 
 The insight and note text may be built from the query result (f-strings), so they stay
 true when the data changes. Do the analysis in SQL; Python only formats and draws.
@@ -49,8 +50,9 @@ REPORTS = [
      "filters": store_vs_tpso.filters, "chart": store_vs_tpso.chart, "table": False},
     {"title": "2. ปูน เหล็ก อิฐ: ราคาต่อถุง/เส้น/ก้อน เทียบราคากลาง", "run": unit_converted.run,
      "filters": unit_converted.filters, "chart": unit_converted.chart, "table": False},
-    {"title": "3. ร้านไหนมีของครบที่สุด", "run": store_coverage.run,
-     "filters": store_coverage.filters, "chart": store_coverage.chart, "table": False},
+    {"title": "3. เปรียบเทียบความครอบคลุมของวัสดุแต่ละร้าน", "run": store_coverage.run,
+     "filters": store_coverage.filters, "chart": store_coverage.chart, "table": False,
+     "view": "coverage"},
     {"title": "4. ส่วนต่างราคาระหว่างยี่ห้อ/รุ่น ขนาดเดียวกัน", "run": spec_spread.run,
      "filters": spec_spread.filters, "chart": spec_spread.chart},
 ]
