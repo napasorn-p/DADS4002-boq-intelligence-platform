@@ -64,9 +64,44 @@ class PriceLineTest(unittest.TestCase):
         self.assertEqual(result["store_count_priced"], 1)
 
     def test_other_unit_is_not_compared(self):
+        """A price in another unit with no known conversion is not compared."""
         result = boq_pricing.price_line(line(), [retail("ร้าน A", "50", unit="ตัน")], None, STORES)
         self.assertIsNone(result["best"])
         self.assertIsNone(result["total"])
+        self.assertIn("แปลงเป็นถุงไม่ได้", result["stores"][0]["status"])
+
+    def test_other_unit_is_converted_to_the_line_unit(self):
+        """The line's unit wins: 2,000 / ตัน for a 50 kg bag is 100 / ถุง."""
+        row = dict(retail("ร้าน A", "2000", unit="ตัน"), product_name="ปูน 50 กก.")
+        result = boq_pricing.price_line(line(item_name="ปูนซีเมนต์ 50 กก."), [row], None, STORES)
+        store = result["stores"][0]
+        self.assertEqual(store["price"], Decimal("100.00"))
+        self.assertEqual(store["original"], (Decimal("2000"), "ตัน"))
+        self.assertEqual(store["converted"], "ถุง 50 กก. = 0.05 ตัน")
+        self.assertEqual(result["total"], Decimal("1000.00"))  # 10 ถุง
+
+    def test_tpso_price_is_converted(self):
+        tpso = {"price": Decimal("1000"), "unit": "ตัน", "product_name": "ปูน บรรจุ 50 กก./ถุง",
+                "price_period": "2569-10"}
+        result = boq_pricing.price_line(line(source="TPSO", item_id=None), [], tpso, STORES)
+        self.assertEqual(result["best"]["kind"], "tpso")
+        self.assertEqual(result["best"]["price"], Decimal("53.50"))  # 1,070 x 0.05
+
+    def test_convert_unit(self):
+        conv = boq_pricing.convert_unit
+        self.assertEqual(conv("คิว", "ลบ.ม.")[0], 1)                      # same unit, other name
+        self.assertEqual(conv("เส้น", "ท่อน")[:2], (1, "1 เส้น = 1 ท่อน"))
+        self.assertEqual(conv("กก.", "ตัน")[0], Decimal("0.001"))
+        self.assertEqual(conv("ถุง", "ตัน", "ปูน 50 กก.")[0], Decimal("0.05"))
+        self.assertEqual(conv("เส้น", "ตัน", "เหล็กเส้นกลม SR24 9 มม. (ยาว 10 ม.)")[0],
+                         Decimal("0.00499"))                              # 0.499 kg/m x 10 m
+        self.assertEqual(conv("ก้อน", "ตร.ม.", "", "บล็อกมวลเบา 20 x 60 x 7.5 ซม.")[0],
+                         Decimal("0.12"))
+        self.assertEqual(conv("ก้อน", "100 ก้อน/ถุง")[0], Decimal("0.01"))
+        self.assertEqual(conv("เมตร", "ม้วน", "", "สายไฟ VAF (100 เมตร)")[0], Decimal("0.01"))
+        self.assertEqual(conv("กก.", "ถุง", "", "ปูนกาว (20 กก.)")[0], Decimal(1) / 20)
+        self.assertTrue(conv("ชุด", "อัน")[2])                              # assumed, shown so
+        self.assertIsNone(conv("ตร.ม.", "ถุง"))
 
     def test_tpso_product_uses_price_plus_vat(self):
         tpso = {"price": Decimal("100"), "unit": "ถุง", "product_name": "x", "price_period": "2569-10"}
@@ -160,9 +195,20 @@ class PricedLinesDatabaseTest(unittest.TestCase):
         if not found:
             self.skipTest("no tile prices loaded")
         self.assertIn("60x60", found[0]["name"])
-        self.assertTrue(all(item["unit"] == "ตร.ม." for item in found))  # same unit only
+        self.assertTrue(found[0]["same_unit"])
         self.assertEqual(found, sorted(found, key=lambda f: -f["score"]))
         self.assertEqual(boq_pricing.similar_store_items("เต้ารับไฟฟ้า", "ชุด"), [])
+        # a shared size alone ("1/2 นิ้ว") is not a match
+        self.assertEqual(boq_pricing.similar_store_items("ประตูน้ำ", "ตัว", "ทองเหลือง 1/2 นิ้ว"), [])
+
+    def test_similar_item_in_another_unit_shows_converted_price(self):
+        found = boq_pricing.similar_store_items("สายไฟ VAF 2x2.5", "เมตร")
+        if not found:
+            self.skipTest("no cable prices loaded")
+        item = found[0]
+        self.assertFalse(item["same_unit"])
+        self.assertEqual(item["converted"], "ม้วนละ 100 เมตร")
+        self.assertEqual(item["line_price"], (item["min_price"] / 100).quantize(Decimal("0.01")))
 
     def test_similar_item_link_compares_stores(self):
         found = boq_pricing.similar_store_items("ปูนซีเมนต์ 50 กก", "ถุง")

@@ -6,9 +6,13 @@ Used by app_gui.py (tabs "กรอกข้อมูล" and "ผลวิเ�
 How a line gets its price (the cheapest one wins):
   1. Store prices (source RETAIL). A line linked to a store product is compared with
      every store's price for the same item_id. A line linked to a TPSO product is
-     compared with store products that have the same commodity_code. A store price
-     counts only when its unit is the line's unit.
+     compared with store products that have the same commodity_code.
   2. Otherwise, a line linked to a TPSO product uses the TPSO price + VAT 7%.
+
+The line's own unit (e.g. from an uploaded file) always wins: a price in another unit
+is converted to the line's unit when convert_unit() knows how (ตัน -> ถุง 50 กก.,
+เส้น = ท่อน, 100 ก้อน/ถุง -> ก้อน, steel bars by weight, ...), and the conversion is
+shown next to the price. A price that cannot be converted is not compared.
   3. Otherwise, the unit price the user typed (for example from a CSV file).
 
 Prices whose price_basis is 'estimate' (not checked against the store) are used like
@@ -192,6 +196,121 @@ def find_products(text, limit=8):
             "tpso_count": len(rows) - store_count, "synonyms": used}
 
 
+# ---------- unit conversion (the line's unit is the one that counts) ----------
+
+# Different spellings of the same unit.
+UNIT_ALIASES = {
+    "ตร.ม.": ("ตร.ม.", "ตรม.", "ตรม", "ตารางเมตร", "m2", "ม2", "sq.m."),
+    "ลบ.ม.": ("ลบ.ม.", "ลบม.", "คิว", "ลูกบาศก์เมตร", "m3", "ม3"),
+    "เมตร": ("เมตร", "ม.", "m"),
+    "กก.": ("กก.", "กก", "กิโลกรัม", "kg"),
+    "ตัน": ("ตัน", "ton"),
+}
+# Units that mean the same amount for the same product (1 = 1).
+SAME_AMOUNT = (("เส้น", "ท่อน"), ("หลอด", "ดวง"))
+# Units that count single pieces; treated as 1 = 1 but marked as an assumption.
+PIECE_UNITS = ("ชุด", "ตัว", "อัน", "ดวง", "หลอด", "เครื่อง", "ชิ้น", "บาน", "ใบ", "ตู้", "หลัง",
+               "ผืน", "แผ่น", "ก้อน", "ม้วน", "ถัง", "ถุง", "กระป๋อง", "แกลลอน")
+# Steel bar weight in kg per metre (มอก. 20 / 24); other sizes use d * d / 162.
+BAR_KG_PER_M = {6: 0.222, 9: 0.499, 10: 0.617, 12: 0.888, 16: 1.578, 20: 2.466, 25: 3.853}
+
+_KG = re.compile(r"(\d+(?:\.\d+)?)\s*(?:กก|kg)", re.I)
+_MM = re.compile(r"(\d+(?:\.\d+)?)\s*(?:มม|mm)", re.I)
+_LENGTH_M = re.compile(r"(?:ยาว|x|×)\s*(\d+(?:\.\d+)?)\s*(?:ม\.|เมตร|m\b)", re.I)
+_CM_SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)(?:\s*[x×*]\s*\d+(?:\.\d+)?)?\s*ซม")
+_PACK_UNIT = re.compile(r"^(\d+(?:\.\d+)?)\s*(\S+?)\s*/\s*(\S+)$")
+
+
+def unit_key(unit):
+    """One spelling per unit: 'ตารางเมตร' -> 'ตร.ม.', 'คิว' -> 'ลบ.ม.'."""
+    text = str(unit or "").strip().lower()
+    for key, spellings in UNIT_ALIASES.items():
+        if text in (s.lower() for s in spellings):
+            return key
+    return text
+
+
+def _num(text):
+    value = Decimal(text)
+    return int(value) if value == value.to_integral() else value.normalize()
+
+
+def convert_unit(line_unit, price_unit, line_text="", product_name="", _reverse=True):
+    """How many price units one line unit is.
+
+    Returns (factor, how, assumed) so that price per line unit = price * factor, or
+    None when there is no safe way. Pack sizes (50 กก., 20×60 ซม., 100 เมตร, bar size)
+    are read first from the text of whichever side is the bag/bar/block: line_text for
+    the line's unit, product_name when the conversion runs the other way round. how: short Thai text shown to the user, e.g.
+    "ถุง 50 กก. = 0.05 ตัน". assumed: True when two piece units are taken as equal.
+    """
+    want, have = unit_key(line_unit), unit_key(price_unit)
+    if not want or not have:
+        return None
+    if want == have:
+        return Decimal(1), "", False
+    for group in SAME_AMOUNT:
+        if want in group and have in group:
+            return Decimal(1), f"1 {line_unit} = 1 {price_unit}", False
+    texts = [str(line_text or ""), str(product_name or "")]
+    # weight: ตัน <-> กก.
+    if (want, have) == ("กก.", "ตัน"):
+        return Decimal("0.001"), "1 กก. = 0.001 ตัน", False
+    if (want, have) == ("ตัน", "กก."):
+        return Decimal(1000), "1 ตัน = 1,000 กก.", False
+    # a bag/box that holds N kg, priced per ton or per kg
+    if have in ("ตัน", "กก.") and want not in ("เส้น", "ท่อน"):
+        for text in texts:
+            match = _KG.search(text)
+            if match:
+                kg = Decimal(match.group(1))
+                factor = kg / 1000 if have == "ตัน" else kg
+                return factor, f"{line_unit} {_num(kg)} กก. = {_num(factor)} {price_unit}", False
+    # steel bar priced by weight: bar diameter (มม.) and length (ม.) -> kg
+    if have in ("ตัน", "กก.") and want in ("เส้น", "ท่อน"):
+        for text in texts:
+            size, length = _MM.search(text), _LENGTH_M.search(text)
+            if size and length:
+                d, metres = Decimal(size.group(1)), Decimal(length.group(1))
+                per_m = Decimal(str(BAR_KG_PER_M.get(int(d), round(float(d * d) / 162, 3))))
+                kg = (per_m * metres).quantize(Decimal("0.001"))
+                factor = kg / 1000 if have == "ตัน" else kg
+                return (factor, f"เหล็ก {_num(d)} มม. {per_m} กก./ม. × {_num(metres)} ม. = "
+                                f"{_num(kg)} กก.", False)
+    # a price unit like "100 ก้อน/ถุง"
+    pack = _PACK_UNIT.match(str(price_unit or "").strip())
+    if pack:
+        count, single, bundle = Decimal(pack.group(1)), unit_key(pack.group(2)), unit_key(pack.group(3))
+        if want == single:
+            return 1 / count, f"ราคาต่อ {price_unit} ÷ {_num(count)} = ราคาต่อ{line_unit}", False
+        if want == bundle:
+            return Decimal(1), f"1 {line_unit} = {price_unit}", False
+    # a roll or bar of N metres, priced per metre
+    if have == "เมตร" and want in PIECE_UNITS + ("เส้น", "ท่อน"):
+        for text in texts:
+            match = re.search(r"(\d+(?:\.\d+)?)\s*(?:เมตร|ม\.|m\b)", text)
+            if match:
+                metres = Decimal(match.group(1))
+                return metres, f"{line_unit}ละ {_num(metres)} เมตร", False
+    # a block or tile of W x H cm, priced per square metre
+    if have == "ตร.ม." and want in ("ก้อน", "แผ่น", "ชิ้น"):
+        for text in texts:
+            match = _CM_SIZE.search(text)
+            if match:
+                w, h = Decimal(match.group(1)), Decimal(match.group(2))
+                area = (w * h / 10000).quantize(Decimal("0.0001"))
+                return area, f"{line_unit}ละ {_num(w)}×{_num(h)} ซม. = {_num(area)} ตร.ม.", False
+    # the other way round (line in กก. / ตร.ม. / เมตร, price per bag / block / roll)
+    if _reverse:
+        back = convert_unit(price_unit, line_unit, product_name, line_text, _reverse=False)
+        if back is not None and not back[2] and back[0]:
+            return 1 / back[0], back[1], False
+    # two units that both count pieces: assume one is one, and say so
+    if want in PIECE_UNITS and have in PIECE_UNITS:
+        return Decimal(1), f"ถือว่า 1 {line_unit} = 1 {price_unit}", True
+    return None
+
+
 # ---------- similar store items (suggestions; the user confirms) ----------
 
 SIMILAR_MIN_SCORE = 0.25  # below this a suggestion is more likely wrong than right
@@ -223,32 +342,45 @@ def similarity(a, b):
 def similar_store_items(name, unit, note=None, limit=3, min_score=SIMILAR_MIN_SCORE):
     """Store products whose name looks like a BOQ line, for the user to confirm.
 
-    Only products sold in the same unit as the line (otherwise prices cannot be
-    compared) and with at least one store price. One suggestion per item (item_id):
+    Any unit: the line's unit stays, and each suggestion says how its price converts
+    to that unit (line_price, converted), or that it cannot (line_price None). Only
+    products with at least one store price. One suggestion per item (item_id):
     product_id is that item's cheapest store row, which links the line to every
-    store's price of the item. Best match first.
+    store's price of the item. Best match first; the same unit wins a tie.
     """
     text = " ".join(part for part in (name, note) if part)
     forms = [form for form, _ in expand_query(_similar_form(text))]  # PVC = พีวีซี, ...
+    # the first letters of the line's name (or a synonym of it) must appear in the product
+    # name, so a shared size such as "1/2 นิ้ว" alone does not make a suggestion
+    heads = {form[:3] for form, _ in expand_query(_similar_form(name)) if len(form) >= 3}
     rows = query(
         "SELECT id, store_name, item_id, product_name, unit, price, price_basis"
-        " FROM master_product WHERE source = 'RETAIL' AND price IS NOT NULL AND unit = %s"
-        " AND item_id IS NOT NULL ORDER BY id", (str(unit or "").strip(),))
+        " FROM master_product WHERE source = 'RETAIL' AND price IS NOT NULL"
+        " AND item_id IS NOT NULL ORDER BY id")
     items = {}
     for row in rows:
         items.setdefault(row["item_id"], []).append(row)
     found = []
     for item_rows in items.values():
         cheapest = min(item_rows, key=lambda r: (r["price"], r["id"]))
+        product_form = _similar_form(cheapest["product_name"])
+        if heads and not any(head in product_form for head in heads):
+            continue
         score = max(similarity(form, cheapest["product_name"]) for form in forms)
         if score >= min_score:
+            conversion = convert_unit(unit, cheapest["unit"], text, cheapest["product_name"])
             found.append({
+                "same_unit": unit_key(unit) == unit_key(cheapest["unit"]),
+                "line_price": (None if conversion is None else
+                               (Decimal(cheapest["price"]) * conversion[0]).quantize(CENT)),
+                "converted": "" if conversion is None else conversion[1],
+                "assumed": bool(conversion and conversion[2]),
                 "product_id": cheapest["id"], "item_id": cheapest["item_id"],
                 "name": cheapest["product_name"], "unit": cheapest["unit"], "score": score,
                 "store_count": len({r["store_name"] for r in item_rows}),
                 "min_price": cheapest["price"],
                 "estimate_only": all(r["price_basis"] == ESTIMATE_BASIS for r in item_rows)})
-    found.sort(key=lambda f: (-f["score"], f["min_price"]))
+    found.sort(key=lambda f: (-f["score"], not f["same_unit"], f["min_price"]))
     return found[:max(int(limit), 0)]
 
 
@@ -273,8 +405,7 @@ def priced_lines(batch_id, store_names=None):
         if line["source"] == "RETAIL" and line["item_id"]:
             candidates = [r for r in retail if r["item_id"] == line["item_id"]]
         elif line["source"] == "TPSO" and line["commodity_code"]:
-            candidates = [r for r in retail if r["commodity_code"] == line["commodity_code"]
-                          and r["unit"] == line["unit"]]
+            candidates = [r for r in retail if r["commodity_code"] == line["commodity_code"]]
         else:
             candidates = []
         result.append(price_line(line, candidates, tpso.get(line["commodity_code"]), store_names))
@@ -288,38 +419,54 @@ def price_line(line, retail_rows, tpso_row, store_names):
     may match it. tpso_row: the TPSO row for its commodity_code, or None.
     """
     unit = line["unit"]
+    line_text = " ".join(str(part) for part in (line["item_name"], line.get("note")) if part)
     per_store = []
     for store in store_names:
         rows = [r for r in retail_rows if r["store_name"] == store]
         priced = [r for r in rows if r["price"] is not None]
         row = min(priced, key=lambda r: r["price"]) if priced else (rows[0] if rows else None)
-        entry = {"store": store, "price": None, "status": "", "note": "", "estimate": False}
+        entry = {"store": store, "price": None, "status": "", "note": "", "estimate": False,
+                 "converted": "", "assumed": False, "original": None}
         if row is None:
             entry["status"] = "ไม่มีข้อมูลจากร้านนี้"
         elif row["price"] is None:
             entry["status"] = AVAILABILITY_TH.get(row["availability"], row["availability"] or "")
             entry["note"] = row["note"] or ""
-        elif row["unit"] != unit:
-            entry["status"] = f"ราคาเป็นหน่วย {row['unit']} ไม่ตรงกับรายการ"
         else:
-            entry["price"] = row["price"]
-            entry["note"] = row["note"] or ""
-            entry["estimate"] = row.get("price_basis") == ESTIMATE_BASIS
+            conversion = convert_unit(unit, row["unit"], line_text, row.get("product_name", ""))
+            if conversion is None:
+                entry["status"] = f"ราคาเป็นหน่วย {row['unit']} แปลงเป็น{unit}ไม่ได้"
+            else:
+                factor, how, assumed = conversion
+                entry["price"] = (Decimal(row["price"]) * factor).quantize(CENT)
+                entry["note"] = row["note"] or ""
+                entry["estimate"] = row.get("price_basis") == ESTIMATE_BASIS
+                if how:
+                    entry["converted"], entry["assumed"] = how, assumed
+                    entry["original"] = (row["price"], row["unit"])
         per_store.append(entry)
 
     tpso = None
     if tpso_row and tpso_row["price"] is not None:
         tpso = {"price": tpso_row["price"], "price_vat": with_vat(tpso_row["price"]),
                 "unit": tpso_row["unit"], "name": tpso_row["product_name"],
-                "period": tpso_row["price_period"]}
+                "period": tpso_row["price_period"], "line_price": None, "converted": "",
+                "assumed": False}
+        conversion = convert_unit(unit, tpso_row["unit"], line_text, tpso_row["product_name"])
+        if conversion is not None:
+            factor, how, assumed = conversion
+            tpso["line_price"] = (tpso["price_vat"] * factor).quantize(CENT)
+            tpso["converted"], tpso["assumed"] = how, assumed
 
     comparable = [s for s in per_store if s["price"] is not None]
     best = None
     if comparable:
         cheapest = min(comparable, key=lambda s: s["price"])
         best = {"kind": "store", "label": cheapest["store"], "price": cheapest["price"]}
-    elif line["source"] == "TPSO" and tpso and tpso["unit"] == unit:
-        best = {"kind": "tpso", "label": TPSO_LABEL, "price": tpso["price_vat"]}
+    elif line["source"] == "TPSO" and tpso and tpso["line_price"] is not None:
+        best = {"kind": "tpso", "label": TPSO_LABEL, "price": tpso["line_price"]}
+        if tpso["converted"]:  # price converted to the line's unit
+            best.update(converted=tpso["converted"], assumed=tpso["assumed"])
     elif line["unit_price"] is not None:
         best = {"kind": "typed", "label": TYPED_LABEL, "price": line["unit_price"]}
 
@@ -388,8 +535,8 @@ def _retail_rows(item_ids, codes):
     if not conditions:
         return []
     return query(
-        "SELECT id, store_name, item_id, commodity_code, unit, price, availability, note,"
-        " price_basis"
+        "SELECT id, store_name, item_id, commodity_code, product_name, unit, price,"
+        " availability, note, price_basis"
         " FROM master_product WHERE source = 'RETAIL' AND (" + " OR ".join(conditions) + ")"
         " ORDER BY id", tuple(params))
 
