@@ -10,8 +10,8 @@ Three tabs:
                   quantity; delete with undo. The total uses the cheapest price per line.
   ผลวิเคราะห์  total, how many lines have a price, which store is cheaper more often,
                store-by-store comparison and cost by category.
-  Insight      the SQL reports of each team member (analytics/), each with its
-               insight and action plan; results can be saved as CSV.
+  Insight      the SQL reports (analytics/): filters, a chart, the insight, a short
+               note on reading the chart and the table; save as CSV or the chart as PNG.
 A bar at the bottom shows how many rows each table has (the brief asks for 30+).
 
 Each list is one batch (user_input_batch) with its lines (user_input_line); every
@@ -207,6 +207,8 @@ class App(tk.Tk):
         super().__init__()
         self.reports = list(reports)  # analytics.REPORTS, given by main.py
         self.report_results = {}      # title -> last result shown in the Insight tab
+        self.report_choices = {}      # title -> [(filter spec, StringVar)]
+        self.report_figures = {}      # title -> matplotlib Figure shown
         self.title("BOQ Intelligence Platform - ประมาณราคา BOQ")
         self.geometry("1200x860")
         self.minsize(900, 600)
@@ -1125,8 +1127,6 @@ class App(tk.Tk):
         head = tk.Frame(body, bg=C["bg"])
         head.pack(fill="x", pady=(0, 20))
         label(head, "Insight", "h1", bg="bg").pack(anchor="w")
-        label(head, "รายงานวิเคราะห์ด้วย SQL ของสมาชิกแต่ละคน พร้อม action plan", "big", "muted",
-              "bg").pack(anchor="w")
         if not self.reports:
             box = card(body, padding=48)
             label(box, "ยังไม่มีรายงาน", "h2", anchor="center").pack(fill="x")
@@ -1137,38 +1137,92 @@ class App(tk.Tk):
         for report in self.reports:
             self._render_report(body, report)
 
+    def _report_choices(self, report):
+        """The filter drop-downs of a report: {key: StringVar}, made once per report."""
+        title = report.get("title")
+        if title not in self.report_choices:
+            specs = self.run(lambda: analytics.report_filters(report))
+            self.report_choices[title] = [
+                (spec, tk.StringVar(self, value=spec["default"]))
+                for spec in (specs if isinstance(specs, list) else [])]
+        return self.report_choices[title]
+
+    def _chosen(self, report):
+        return {spec["key"]: var.get() for spec, var in self._report_choices(report)}
+
     def _render_report(self, body, report):
         box = card(body)
         top = tk.Frame(box, bg=C["card"])
         top.pack(fill="x")
-        titles = tk.Frame(top, bg=C["card"])
-        titles.pack(side="left", fill="x", expand=True)
-        label(titles, report.get("title", ""), "h2").pack(anchor="w")
-        if report.get("owner"):
-            label(titles, f"ผู้รับผิดชอบ: {report['owner']}", "base", "muted").pack(anchor="w")
+        label(top, report.get("title", ""), "h2").pack(side="left", anchor="w")
         content = tk.Frame(box, bg=C["card"])
+        if report.get("chart"):
+            Btn(top, "บันทึกกราฟ PNG", lambda: self.export_chart(report), "outline",
+                font=FONT["base"], padx=10, pady=3).pack(side="right", padx=(6, 0))
         Btn(top, "บันทึกเป็น CSV", lambda: self.export_report(report), "outline",
             font=FONT["base"], padx=10, pady=3).pack(side="right", padx=(6, 0))
         Btn(top, "รัน", lambda: self._show_report(report, content), "navy",
             font=FONT["bold"], padx=16, pady=3).pack(side="right")
+        choices = self._report_choices(report)
+        if choices:
+            filter_row = tk.Frame(box, bg=C["card"])
+            filter_row.pack(fill="x", pady=(10, 0))
+            for spec, var in choices:
+                label(filter_row, spec["label"], "small", "muted").pack(side="left", padx=(0, 4))
+                widest = max(len(o) for o in spec["options"])
+                drop = ttk.Combobox(filter_row, textvariable=var, values=spec["options"],
+                                    state="readonly", width=min(widest + 2, 28))
+                drop.pack(side="left", padx=(0, 14))
+                drop.bind("<<ComboboxSelected>>",
+                          lambda _e, r=report, c=content: self._show_report(r, c))
         content.pack(fill="x", pady=(12, 0))
         if report.get("title") in self.report_results:
-            self._draw_report(content, self.report_results[report["title"]])
+            self._draw_report(content, report, self.report_results[report["title"]])
 
     def _show_report(self, report, content):
-        result = self.run(lambda: analytics.run_report(report))
+        choices = self._chosen(report)
+        result = self.run(lambda: analytics.run_report(report, choices))
         if isinstance(result, dict):
             self.report_results[report.get("title")] = result
-            log.info("report run: %s (%d rows)", report.get("title"), len(result["rows"]))
-            self._draw_report(content, result)
+            log.info("report run: %s %s (%d rows)", report.get("title"), choices,
+                     len(result["rows"]))
+            self._draw_report(content, report, result)
 
-    def _draw_report(self, content, result):
+    def _draw_chart(self, content, report, result):
+        """Draw the report's matplotlib chart inside the window (skipped without matplotlib)."""
+        try:
+            figure = analytics.draw_chart(report, result)
+            if figure is None:
+                return
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+        except ImportError:
+            para(content, "ติดตั้ง matplotlib เพื่อดูกราฟ: pip install -r requirements.txt",
+                 "base", "muted").pack(fill="x", pady=(0, 8))
+            return
+        except Exception:
+            log.exception("chart failed: %s", report.get("title"))
+            para(content, "วาดกราฟไม่ได้ (ดูรายละเอียดใน logs/app.log)", "base",
+                 "orange_text").pack(fill="x", pady=(0, 8))
+            return
+        self.report_figures[report.get("title")] = figure
+        canvas = FigureCanvasTkAgg(figure, master=content)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="x", pady=(0, 10))
+
+    def _draw_report(self, content, report, result):
         clear(content)
+        self._draw_chart(content, report, result)
+        if result["insight"]:
+            label(content, "Insight", "bold").pack(anchor="w", pady=(0, 0))
+            para(content, result["insight"], "base", "text").pack(fill="x")
+        if result["note"]:
+            label(content, "Note", "bold").pack(anchor="w", pady=(6, 0))
+            para(content, result["note"], "base", "muted").pack(fill="x", pady=(0, 10))
         columns = result["columns"]
         holder = tk.Frame(content, bg=C["card"])
         holder.pack(fill="x")
         tree = ttk.Treeview(holder, columns=[str(i) for i in range(len(columns))],
-                            show="headings", height=min(max(len(result["rows"]), 1), 12))
+                            show="headings", height=min(max(len(result["rows"]), 1), 10))
         for i, name in enumerate(columns):
             tree.heading(str(i), text=name)
             tree.column(str(i), width=max(90, min(320, 960 // len(columns))), anchor="w")
@@ -1179,11 +1233,7 @@ class App(tk.Tk):
         tree.pack(side="left", fill="x", expand=True)
         scroll.pack(side="right", fill="y")
         label(content, f"{len(result['rows']):,} แถว", "small", "muted").pack(anchor="w",
-                                                                           pady=(4, 8))
-        for heading, text in (("Insight", result["insight"]), ("Action plan", result["action"])):
-            if text:
-                label(content, heading, "bold").pack(anchor="w", pady=(6, 0))
-                para(content, text, "base", "text").pack(fill="x")
+                                                                           pady=(4, 0))
 
     @staticmethod
     def _cell(value):
@@ -1196,7 +1246,7 @@ class App(tk.Tk):
     def export_report(self, report):
         result = self.report_results.get(report.get("title"))
         if result is None:
-            result = self.run(lambda: analytics.run_report(report))
+            result = self.run(lambda: analytics.run_report(report, self._chosen(report)))
             if not isinstance(result, dict):
                 return
             self.report_results[report.get("title")] = result
@@ -1212,6 +1262,27 @@ class App(tk.Tk):
                 writer.writerow(result["columns"])
                 writer.writerows(result["rows"])
             log.info("report exported: %s -> %s", report.get("title"), path)
+
+        if self.run(write):
+            messagebox.showinfo("บันทึกแล้ว", path, parent=self)
+
+
+    def export_chart(self, report):
+        """Save the chart shown for a report as a PNG picture (for slides)."""
+        title = report.get("title", "report")
+        if title not in self.report_results:
+            messagebox.showinfo("ยังไม่มีกราฟ", "กด \"รัน\" ก่อน แล้วค่อยบันทึกกราฟ", parent=self)
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self, title="บันทึกกราฟเป็น PNG", defaultextension=".png",
+            initialfile=f"{title}.png", filetypes=(("PNG", "*.png"),))
+        if not path:
+            return
+
+        def write():  # drawn again at a higher resolution for slides
+            figure = analytics.draw_chart(report, self.report_results[title])
+            figure.savefig(path, dpi=200, facecolor="white")
+            log.info("chart exported: %s -> %s", title, path)
 
         if self.run(write):
             messagebox.showinfo("บันทึกแล้ว", path, parent=self)
