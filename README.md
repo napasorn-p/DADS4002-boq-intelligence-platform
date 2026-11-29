@@ -1,6 +1,6 @@
 # BOQ Intelligence Platform
 
-DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน). ระบบวิเคราะห์ราคาวัสดุก่อสร้างและประมาณราคา BOQ จากข้อมูลราคาจริงของ สนค. (index-api.tpso.go.th) และราคาร้านค้า ใช้งานได้ 2 แบบ: หน้าต่างโปรแกรม (GUI) สำหรับกรอกราคา BOQ `python app_gui.py` และเมนูบน command line `python main.py`
+DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน). ระบบวิเคราะห์ราคาวัสดุก่อสร้างและประมาณราคา BOQ จากข้อมูลราคาจริงของ สนค. (index-api.tpso.go.th) และราคาร้านค้า เป็นหน้าต่างโปรแกรม (GUI) เริ่มที่ **`python main.py`** คำสั่งเดียว (`main.py` คือ module หลักที่ควบคุมทั้งระบบ) ต้องเปิดบนเครื่องที่มีหน้าจอ (Windows / macOS)
 
 ## เริ่มต้นสำหรับสมาชิกทีม
 
@@ -8,13 +8,9 @@ DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน).
 
 1. ที่หน้า repo บน GitHub กด **Code → Codespaces → Create codespace on main**
 2. รอครั้งแรกประมาณ 3–5 นาที ระบบติดตั้ง MySQL 8, ไลบรารี Python, import ฐานข้อมูลทีม และสร้าง `.env` ให้เอง
-3. เปิด Terminal แล้วรัน:
+3. เปิด Terminal แล้วรัน test (ดูหัวข้อ "ทดสอบ") และเขียน/ลอง SQL ของรายงาน insight ได้
 
-   ```bash
-   python main.py
-   ```
-
-   เลือกเมนู 5 ต้องเห็น `master_product 5,646 แถว`
+   Codespaces **เปิดหน้าต่างโปรแกรมไม่ได้** เพราะไม่มีหน้าจอ (`python main.py` จะแจ้งว่าเปิดหน้าต่างไม่ได้) ทดลองหน้าต่างบนเครื่องตัวเองตาม "ทางที่ 2"
 
 - เปิด Codespace ครั้งต่อไป MySQL จะเปิดเอง
 - `git pull` แล้ว dump ใน `db/` เปลี่ยน ฐานข้อมูลจะถูก import ใหม่เอง (ตารางกลับเป็นตาม dump)
@@ -42,7 +38,7 @@ DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน).
 
 4. Import ฐานข้อมูลทีม: Workbench → Server → Data Import → Import from Self-Contained File → เลือก `db/boq_intelligence_dump.sql` → Start Import (ทำใหม่ทุกครั้งที่ dump ใน `db/` เปลี่ยน)
 5. คัดลอก `.env.example` เป็น `.env` แล้วใส่ `DB_USER` / `DB_PASSWORD` ของ MySQL ในเครื่องตัวเอง (`DB_NAME=boq_intelligence`)
-6. รัน `python main.py` แล้วเลือกเมนู 5 ต้องเห็น `master_product 5,646 แถว`
+6. รัน `python main.py` หน้าต่างโปรแกรมจะเปิด แถบล่างสุดต้องเห็น `master_product 5,646`
 
 **ทดสอบ (ทั้งสองทาง)**
 
@@ -50,9 +46,8 @@ DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน).
 python -m unittest -v
 ```
 
-ต้องจบด้วย `OK` ทดสอบว่าต่อฐานได้, ข้อมูลครบ, ทุกเมนูรันได้ไม่ error และ `import_data.py` อ่านข้อมูลถูก ถ้าเมนูของใครพัง test `test_every_menu_item_runs` จะ fail (ดูรายละเอียดใน `logs/app.log`)
+ต้องจบด้วย `OK` ทดสอบว่าต่อฐานได้, ข้อมูลครบ, `main.py` เปิดหน้าต่างพร้อมรายงานทั้งหมด, **รายงาน insight ทุกตัวรัน SQL ได้และมี insight + action plan** (`test_every_report_runs`), เพิ่ม/แก้/ลบ BOQ ถูกต้อง และ `import_data.py` อ่านข้อมูลถูก
 
-- ฟีเจอร์ต้องกลับเมนูได้เมื่อผู้ใช้กด Enter เปล่า ๆ ตอน test ระบบจะป้อนค่าว่างให้ทุกคำถาม
 - เพิ่ม test ของฟีเจอร์ตัวเองได้ในไฟล์ใหม่ `tests/test_<ฟีเจอร์>.py`
 - **ทุก pull request GitHub จะรัน test ให้เอง** (แท็บ Checks / Actions) ถ้าขึ้นสีแดง ให้แก้ก่อน merge
 
@@ -74,19 +69,21 @@ git push -u origin feature/<ชื่อ>
 
 เสร็จแต่ละส่วน: เปิด pull request จาก `feature/<ชื่อ>` เข้า `main` บน GitHub ให้เพื่อน approve 1 คน แล้ว merge
 
-## หน้าต่างกรอกราคา BOQ (GUI)
+## โปรแกรม (หน้าต่าง GUI)
 
 ```bash
-python app_gui.py
+python main.py
 ```
 
-เปิดบน**เครื่องตัวเอง** (Windows / macOS) ที่ตั้งค่าตาม "ทางที่ 2" แล้ว ใน Codespaces เปิดหน้าต่างไม่ได้เพราะไม่มีหน้าจอ (ใช้ `main.py` และ test ได้ตามปกติ) Tkinter มากับ Python ไม่ต้องติดตั้งเพิ่ม
+`main.py` คือ **module หลัก** ที่ควบคุมทั้งระบบ ผู้ใช้เริ่มที่นี่ที่เดียว ลำดับการทำงาน: เปิด log (`logger.py`) → ตรวจการเชื่อมต่อฐานข้อมูล (`db.py`, ถ้าไม่ได้จะขึ้นกล่องบอกวิธีแก้) → รวบรวมรายงาน insight (`analytics/`) → เปิดหน้าต่าง (`app_gui.py`) ซึ่งเรียก `boq_store.py`, `boq_pricing.py` และรายงานใน `analytics/` ต่อ
+
+เปิดบน**เครื่องตัวเอง** (Windows / macOS) ที่ตั้งค่าตาม "ทางที่ 2" แล้ว Tkinter มากับ Python ไม่ต้องติดตั้งเพิ่ม
 
 ถ้าเคย import dump ก่อนวันที่ 28 พ.ย. 2569 ให้ import `db/boq_intelligence_dump.sql` ใหม่หนึ่งครั้ง (เพิ่มตาราง `user_input_line`)
 
 ผู้ใช้เพิ่ม/ดู/แก้/ลบได้เฉพาะข้อมูลของผู้ใช้ (`user_input_batch`, `user_input_line`) ส่วนตารางราคาใช้ค้นหาและเทียบราคาเท่านั้น ไม่ถูกแก้
 
-หน้าตาตามแบบ "Cozy minimal" มี 2 แท็บ:
+หน้าตาตามแบบ "Cozy minimal" มี 3 แท็บ และแถบล่างสุดแสดงจำนวนแถวของทุกตาราง (ตารางที่ต่ำกว่า 30 แถวขึ้นสีส้ม ตามเกณฑ์ข้อ 5c):
 
 - **กรอกข้อมูล**
   - **โครงการ:** 1 โครงการ = 1 ชุดข้อมูล (`user_input_batch`) เลือกจากรายการ, สร้างใหม่, เปลี่ยนชื่อ, ลบ (ลบรายการในโครงการด้วย), ยืนยัน/ยกเลิกยืนยัน (ยืนยันแล้วแก้รายการไม่ได้) ถ้ายังไม่มีโครงการ ระบบสร้างให้อัตโนมัติเมื่อเพิ่มวัสดุชิ้นแรก ชื่อผู้บันทึกอยู่มุมขวาบน
@@ -95,18 +92,29 @@ python app_gui.py
     - ราคาที่ `price_basis = 'estimate'` ขึ้นป้าย "ราคาประมาณ" ทั้งในผลค้นหา รายละเอียดรายการ และตารางเทียบราคา (ยังนับเป็นราคาตามปกติ)
   - **② รายการของคุณ:** คลิกรายการเพื่อดูราคาทุกร้าน (สีเขียว = ถูกที่สุด) และแก้จำนวน (กด Enter) กด "ลบ" แล้ว "เลิกทำ" ได้ กรอง ทั้งหมด / มีราคา / ยังไม่มีราคา ยอดรวมใช้ราคาที่ถูกที่สุดต่อรายการ บันทึกลงฐานข้อมูลทันทีทุกครั้ง
 - **ผลวิเคราะห์:** ราคารวม, มีราคากี่รายการ, ร้านที่ถูกกว่าบ่อยกว่า, เทียบยอดรวมรายร้าน (เฉพาะรายการที่มีราคามากกว่าหนึ่งร้าน) พร้อมตารางราคาต่อหน่วย, ค่าใช้จ่ายแยกตามหมวด
+- **Insight:** รายงานวิเคราะห์ด้วย SQL ของสมาชิกแต่ละคน (`analytics/`) กด "รัน" เพื่อดูตารางผล + insight + action plan และ "บันทึกเป็น CSV" ได้
 
 ราคาที่ใช้ต่อรายการ (เลือกอันที่ถูกที่สุด): (1) ราคาร้านค้าของสินค้าเดียวกัน (`item_id` เดียวกัน หรือ `commodity_code` เดียวกันถ้าผูกกับสินค้า สนค.) เฉพาะที่หน่วยตรงกับรายการ (2) ถ้าผูกกับสินค้า สนค. และไม่มีราคาร้าน ใช้ราคากลาง + VAT 7% (3) ถ้าไม่ได้ผูกสินค้า ใช้ราคาต่อหน่วยที่กรอกไว้ (เช่นจาก CSV)
 
 - **CSV:** กด "บันทึกไฟล์แม่แบบ CSV" หรือใช้ `templates/boq_input_template.csv` คอลัมน์ที่ต้องมี `item_name`, `unit`, `quantity` ไม่บังคับ `unit_price`, `commodity_code` (รหัส สนค. 16 หลัก ผูกราคาให้อัตโนมัติ), `note` รับไฟล์ UTF-8 (Excel: CSV UTF-8) และ Windows Thai ไฟล์หนึ่งไฟล์ = โครงการใหม่หนึ่งโครงการ แถวที่ผิดจะไม่ถูกบันทึก และโปรแกรมบอกเลขแถวกับสาเหตุ โครงการนั้นจะมีสถานะ "มีแถวผิด"
 
-โค้ดแยกเป็น 3 ส่วน: `boq_store.py` (ตรวจข้อมูล + เพิ่ม/แก้/ลบ, มี test), `boq_pricing.py` (หาราคาถูกสุดต่อรายการ + ค้นหาวัสดุ + ตัวเลขผลวิเคราะห์ อ่านอย่างเดียว, มี test) และ `app_gui.py` (หน้าต่างเท่านั้น) เมนู CLI ใช้สองโมดูลแรกได้
+โค้ดแยกเป็น 3 ส่วน: `boq_store.py` (ตรวจข้อมูล + เพิ่ม/แก้/ลบ, มี test), `boq_pricing.py` (หาราคาถูกสุดต่อรายการ + ค้นหาวัสดุ + ตัวเลขผลวิเคราะห์ อ่านอย่างเดียว, มี test) และ `app_gui.py` (หน้าต่างเท่านั้น ไม่มี SQL) ทุกการเพิ่ม/แก้/ลบถูกบันทึกลง `logs/app.log` ด้วย (เกณฑ์ข้อ 5b)
+
+## เพิ่มรายงาน insight ของตัวเอง (`analytics/`)
+
+เกณฑ์ข้อ 5e: insight อย่างน้อย 1 ประเด็นต่อคน วิเคราะห์ด้วย SQL เป็นหลัก
+
+1. สร้างไฟล์ใหม่ใน `analytics/` เช่น `analytics/price_gap.py` มีฟังก์ชัน `run()` ที่ query ด้วย SQL แล้วคืน `columns`, `rows`, `insight`, `action` (ตัวอย่างเต็มอยู่ใน `analytics/__init__.py`)
+2. ลงทะเบียน 1 บรรทัดในรายการ `REPORTS` ใน `analytics/__init__.py`: `{"title": ..., "owner": "ชื่อ", "run": ...}`
+3. รัน `python -m unittest -v` (test จะรันรายงานของทุกคน) แล้วเปิด `python main.py` → แท็บ Insight
+
+เขียนข้อความ insight/action จากผล query (เช่น f-string) เพื่อให้ตรงกับข้อมูลเสมอ
 
 ## กติกาการทำงานร่วมกัน
 
 - ทุกคนทำงานบน branch `feature/<ชื่อ>` ที่แตกจาก `main`; `main` รับเฉพาะ pull request ที่มีคน approve
 - แก้เฉพาะไฟล์ที่ตนรับผิดชอบ (ตารางด้านล่าง)
-- `main.py` (รายการ `MENU`) และ `analytics/__init__.py` (รายการ `REPORTS`): แก้ได้เฉพาะบรรทัดที่ลงทะเบียนฟีเจอร์ของตน
+- `analytics/__init__.py` (รายการ `REPORTS`): แก้ได้เฉพาะบรรทัดที่ลงทะเบียนรายงานของตน
 - ต่อฐานข้อมูลผ่าน `db.query()` / `db.execute()` / `db.get_connection()` และส่งค่าจากผู้ใช้ผ่าน `%s` เสมอ
 - แก้โครงสร้างตารางผ่าน `schema.sql` + pull request เท่านั้น (ดู [Database](#database))
 - ใช้ข้อมูลจริงเท่านั้น ห้ามใส่ราคาสมมติหรือข้อมูลทดสอบลงฐานหรือ dump
@@ -118,25 +126,22 @@ python app_gui.py
 | คน | ชื่อ | ไฟล์ | Insight |
 |---|---|---|---|
 | 1 |  | `schema.sql`, `db.py`, `import_data.py`, `db/` (ฐานข้อมูลและการนำเข้า) |  |
-| 2 |  | `app_gui.py`, `boq_store.py`, `boq_pricing.py`, `menus/search.py`, `menus/basket.py` (หน้าต่างกรอก BOQ, ค้นหา, ประมาณราคา) |  |
-| 3 |  | `analytics/`, `menus/exporter.py` (รายงานวิเคราะห์, ส่งออก) |  |
+| 2 |  | `app_gui.py`, `boq_store.py`, `boq_pricing.py` (หน้าต่างกรอก BOQ, ค้นหา, ประมาณราคา) + รายงานใน `analytics/` |  |
+| 3 |  | รายงานใน `analytics/` (insight + action plan) |  |
 
 ## โครงสร้างโปรเจค
 
 ```
-app_gui.py            หน้าต่างกรอกราคา BOQ (Tkinter): python app_gui.py
 boq_store.py          เพิ่ม/อ่าน/แก้/ลบ ชุดและรายการ BOQ, อ่าน CSV (ใช้ร่วมกันทั้ง GUI และ CLI)
 boq_pricing.py        ราคาถูกสุดต่อรายการ (ร้านค้า / สนค.+VAT) และตัวเลขแท็บผลวิเคราะห์ (อ่านอย่างเดียว)
-main.py               เมนูหลัก: เรียกฟีเจอร์ของแต่ละคนผ่านรายการ MENU (เมนู 5 = ตรวจฐานข้อมูล)
-db.py                 get_connection(), query(), execute() ต่อ MySQL ตาม .env
+main.py               module หลัก: เริ่มโปรแกรมที่นี่ (log → ตรวจฐานข้อมูล → รายงาน → เปิดหน้าต่าง)
+app_gui.py            หน้าต่างโปรแกรม (Tkinter): กรอกข้อมูล / ผลวิเคราะห์ / Insight
+db.py                 get_connection(), query(), execute(), table_counts() ต่อ MySQL ตาม .env
 logger.py             get_logger() เขียน log ไปที่ logs/app.log
 import_data.py        เพิ่มราคา สนค. รายเดือนจากไฟล์ JSON
-schema.sql            โครงสร้าง 4 ตาราง
+schema.sql            โครงสร้าง 5 ตาราง
 db/boq_intelligence_dump.sql   ฐานข้อมูลทีม (โครงสร้าง + ข้อมูลจริง)
-menus/search.py       เมนู 1 ค้นหาวัสดุและราคา   (ยังไม่ได้ทำ)
-menus/basket.py       เมนู 2 ประมาณราคา BOQ      (ยังไม่ได้ทำ)
-menus/exporter.py     เมนู 4 ส่งออกข้อมูล         (ยังไม่ได้ทำ)
-analytics/            เมนู 3 รายงานวิเคราะห์ (ลงทะเบียนใน REPORTS)
+analytics/            รายงาน insight ของแต่ละคน (ลงทะเบียนใน REPORTS) แสดงในแท็บ Insight
 templates/            boq_input_template.csv = แม่แบบ CSV สำหรับ GUI (ไฟล์อื่นเป็นของร่างแรก)
 docs/                 ER diagram (png, Workbench model) และคำอธิบาย
 legacy/               โค้ดร่างแรกสำหรับ schema เก่า: ใช้อ้างอิง/คัดลอก ไม่ได้ถูกเรียก

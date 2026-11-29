@@ -1,92 +1,74 @@
-"""BOQ Intelligence Platform: main menu. Run with `python main.py`.
+"""BOQ Intelligence Platform: the main module. Start the program here:
 
-Each menu item calls one module. To add your feature, edit only your own line in MENU
-(and your own file). Errors inside a feature are logged and shown, and the menu keeps
-running, so one unfinished feature does not stop the others.
+    python main.py
+
+main.py controls the whole system. It does not draw anything itself; it starts the
+other modules in order:
+
+  1. logger.py      opens the log file logs/app.log
+  2. db.py          checks the MySQL connection (settings in .env)
+  3. analytics/     collects the insight reports of every team member (REPORTS)
+  4. app_gui.py     opens the window; the window then uses
+                      boq_store.py    add / edit / delete BOQ projects and lines (CRUD)
+                      boq_pricing.py  cheapest price per line and the analysis tab
+                      analytics/      the Insight tab
+
+Users only ever start main.py.
 """
 
 import sys
 
 import analytics
-from db import get_connection, query
+from db import get_connection, table_counts
 from logger import get_logger
-from menus import basket, exporter, search
 
 log = get_logger("main")
 
-
-def run_report():
-    """List the reports registered in analytics.REPORTS and run the chosen one."""
-    if not analytics.REPORTS:
-        print("ยังไม่มีรายงาน (ลงทะเบียนรายงานใน analytics/__init__.py)")
-        return
-    for number, report in enumerate(analytics.REPORTS, start=1):
-        print(f"  {number}. {report['title']}")
-    choice = input("เลือกรายงาน: ").strip()
-    if choice.isdigit() and 1 <= int(choice) <= len(analytics.REPORTS):
-        analytics.REPORTS[int(choice) - 1]["run"]()
-    else:
-        print("ไม่มีรายงานหมายเลขนี้")
+CONNECTION_HELP = ("ตรวจ .env (DB_HOST, DB_USER, DB_PASSWORD, DB_NAME=boq_intelligence)\n"
+                   "และ import db/boq_intelligence_dump.sql เข้า MySQL แล้วหรือยัง (ดู README)")
 
 
-def show_database_status():
-    """Row count of each table and the TPSO months loaded: a quick setup check."""
-    for table in ("master_product", "tpso_price", "material_prices_long", "user_input_batch",
-                  "user_input_line"):
-        count = query(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"]
-        print(f"  {table:<22} {count:>8,} แถว")
-    months = query("SELECT DISTINCT price_period FROM master_product"
-                   " WHERE source = 'TPSO' ORDER BY price_period")
-    print("  เดือนที่มีราคา สนค.:", ", ".join(m["price_period"] for m in months) or "-")
-
-
-# (key, label, function). Each person edits only their own line.
-MENU = [
-    ("1", "ค้นหาวัสดุและราคา", search.run),
-    ("2", "ประมาณราคา BOQ", basket.run),
-    ("3", "รายงานวิเคราะห์", run_report),
-    ("4", "ส่งออกข้อมูล", exporter.run),
-    ("5", "ตรวจสถานะฐานข้อมูล", show_database_status),
-]
-
-
-def check_connection():
+def check_database():
+    """Return None when MySQL is reachable, otherwise the error message to show."""
     try:
         get_connection().close()
-        return True
     except Exception as error:
-        print("เชื่อมต่อฐานข้อมูลไม่ได้:", error)
-        print("ตรวจ .env (DB_HOST, DB_USER, DB_PASSWORD, DB_NAME=boq_intelligence)")
-        print("และ import db/boq_intelligence_dump.sql เข้า MySQL แล้วหรือยัง (ดู README)")
-        return False
+        log.error("database connection failed: %s", error)
+        return f"{error}\n\n{CONNECTION_HELP}"
+    counts = table_counts()
+    log.info("database ok: %s", ", ".join(f"{t}={n}" for t, n in counts.items()))
+    return None
+
+
+def show_error(title, message):
+    """A message box when Tkinter can show one, otherwise print to the terminal."""
+    try:
+        import tkinter
+        from tkinter import messagebox
+        root = tkinter.Tk()
+        root.withdraw()
+        messagebox.showerror(title, message, parent=root)
+        root.destroy()
+    except Exception:
+        print(f"{title}\n{message}", file=sys.stderr)
 
 
 def main():
-    if not check_connection():
+    log.info("program started")
+    problem = check_database()
+    if problem:
+        show_error("เชื่อมต่อฐานข้อมูลไม่ได้", problem)
         return 1
-    while True:
-        print("\n=== BOQ Intelligence Platform ===")
-        for key, label, _ in MENU:
-            print(f"  {key}. {label}")
-        print("  0. ออก")
-        try:
-            choice = input("เลือกเมนู: ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return 0
-        if choice == "0":
-            return 0
-        action = next((func for key, _, func in MENU if key == choice), None)
-        if action is None:
-            print("ไม่มีเมนูนี้")
-            continue
-        try:
-            action()
-        except KeyboardInterrupt:
-            print("\nยกเลิก กลับเมนูหลัก")
-        except Exception as error:
-            log.exception("menu %s failed", choice)
-            print(f"เกิดข้อผิดพลาด: {error} (รายละเอียดใน logs/app.log)")
+    try:
+        import app_gui
+    except ImportError as error:  # e.g. Python without Tkinter, or a Codespace
+        show_error("เปิดหน้าต่างไม่ได้", f"{error}\n\nโปรแกรมต้องรันบนเครื่องที่มีหน้าจอ"
+                   " และ Python ที่มี Tkinter (Windows / macOS)")
+        return 1
+    log.info("opening window with %d insight report(s)", len(analytics.REPORTS))
+    app_gui.open_window(analytics.REPORTS)
+    log.info("program closed")
+    return 0
 
 
 if __name__ == "__main__":
