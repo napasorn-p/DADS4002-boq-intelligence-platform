@@ -5,12 +5,15 @@ user_input_batch and user_input_line. The price tables (master_product,
 tpso_price, material_prices_long) are read here, never written.
 
 A batch is one BOQ input session: typed in by hand (input_method 'manual') or
-uploaded from a CSV file ('csv'). Status flow: draft / validated / has_error,
+uploaded from a file ('csv': a CSV or an Excel .xlsx file; the schema's input_method
+has no separate value for Excel, and file_name keeps the real file name). Status flow:
+draft / validated / has_error,
 then confirmed. A confirmed batch is locked; set it back to draft to edit it.
 """
 
 import csv
 import io
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -20,6 +23,7 @@ from logger import get_logger
 log = get_logger("boq_store")  # every change is also written to logs/app.log
 
 STATUSES = ("draft", "validated", "has_error", "confirmed")
+EXCEL_SUFFIXES = (".xlsx", ".xlsm")
 
 # CSV columns. Only item_name, unit and quantity are required. Header names are
 # matched case-insensitively; the aliases accept the older templates/boq_template.csv.
@@ -242,14 +246,76 @@ def read_csv(source):
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
         raise ValueError("ไฟล์ว่าง หรือไม่มีแถวหัวตาราง")
-    mapping = _map_headers(reader.fieldnames)
-    missing = [c for c in ("item_name", "unit", "quantity") if c not in mapping]
-    if missing:
-        raise ValueError("ไม่พบคอลัมน์ที่ต้องมี: " + ", ".join(missing)
-                         + f" (คอลัมน์ในไฟล์: {', '.join(reader.fieldnames)})")
+    mapping = _required_mapping(reader.fieldnames)
+
+    def records():
+        for raw in reader:
+            yield reader.line_num, raw  # line in the file, as Excel shows it
+    return _parse_records(mapping, records())
+
+
+def read_excel(path):
+    """Parse a BOQ Excel file (.xlsx). Returns (rows, errors) like read_csv.
+
+    Uses the first sheet whose first non-empty row has the required columns (item_name,
+    unit, quantity, or their Thai names). Row numbers are Excel's row numbers.
+    Numbers typed in Excel are accepted (25, 132.5); a commodity code saved as a number
+    gets its leading zeros back (16 digits).
+    """
+    try:
+        from openpyxl import load_workbook
+    except ImportError as error:  # openpyxl is in requirements.txt
+        raise ValueError("อ่านไฟล์ Excel ไม่ได้: ยังไม่ได้ติดตั้ง openpyxl "
+                         "(pip install -r requirements.txt)") from error
+    try:
+        book = load_workbook(path, read_only=True, data_only=True)
+    except Exception as error:
+        raise ValueError(f"เปิดไฟล์ Excel ไม่ได้: {error}") from error
+    try:
+        first_header = None
+        for sheet in book.worksheets:
+            rows = sheet.iter_rows(values_only=True)
+            header, header_row = None, 0
+            for number, values in enumerate(rows, start=1):
+                if any(_cell_text(v) for v in values):
+                    header, header_row = [_cell_text(v) for v in values], number
+                    break
+            if header is None:
+                continue
+            first_header = first_header or header
+            mapping = _map_headers(header)
+            if not all(c in mapping for c in ("item_name", "unit", "quantity")):
+                continue
+
+            def records(rows=rows, header=header, start=header_row + 1):
+                for number, values in enumerate(rows, start=start):
+                    cells = [_cell_text(v) for v in values]
+                    yield number, {name: cells[i] if i < len(cells) else ""
+                                   for i, name in enumerate(header) if name}
+            return _parse_records(mapping, records())
+        if first_header is None:
+            raise ValueError("ไฟล์ว่าง หรือไม่มีแถวหัวตาราง")
+        _required_mapping(first_header)  # raises with the list of columns found
+        raise ValueError("ไม่พบชีตที่มีคอลัมน์ item_name, unit, quantity")
+    finally:
+        book.close()
+
+
+def read_file(path):
+    """read_excel for .xlsx / .xlsm files, read_csv for anything else."""
+    suffix = Path(path).suffix.lower()
+    if suffix in EXCEL_SUFFIXES:
+        return read_excel(path)
+    if suffix == ".xls":
+        raise ValueError("ไฟล์ .xls (Excel รุ่นเก่า) ยังไม่รองรับ: ใน Excel กด Save As"
+                         " แล้วเลือก Excel Workbook (.xlsx) หรือ CSV UTF-8")
+    return read_csv(path)
+
+
+def _parse_records(mapping, records):
+    """Validate rows. records: (row_number, {header: text}). Returns (rows, errors)."""
     rows, errors = [], []
-    for raw in reader:
-        number = reader.line_num  # line in the file, as Excel shows it
+    for number, raw in records:
         get = lambda col: (raw.get(mapping[col]) or "").strip() if col in mapping else ""
         if not any((value or "").strip() for value in raw.values() if isinstance(value, str)):
             continue  # skip blank lines
@@ -257,6 +323,8 @@ def read_csv(source):
                                       get("unit_price"), get("note"))
         product_id = None
         code = get("commodity_code")
+        if code.isdigit() and len(code) < 16:
+            code = code.zfill(16)  # Excel drops leading zeros of codes stored as numbers
         if code:
             product = product_by_code(code)
             if product:
@@ -270,14 +338,15 @@ def read_csv(source):
     return rows, errors
 
 
-def import_csv(path, created_by, project_name=None):
-    """Create a csv batch from a file. Valid rows are saved; invalid rows are reported.
+def import_file(path, created_by, project_name=None):
+    """Create a batch from a CSV or Excel (.xlsx) file. Valid rows are saved; invalid rows
+    are reported.
 
     Returns (batch_id, saved_count, errors). Status is 'validated' when every row was
     valid, otherwise 'has_error' (error_rows = number of rejected rows).
     """
     path = Path(path)
-    rows, errors = read_csv(path)
+    rows, errors = read_file(path)
     if not rows and not errors:
         raise ValueError("ไม่มีรายการในไฟล์")
     created_by = (created_by or "").strip()
@@ -303,6 +372,51 @@ def import_csv(path, created_by, project_name=None):
         raise
     finally:
         conn.close()
+
+
+def import_csv(path, created_by, project_name=None):
+    """Same as import_file (kept for existing callers; also reads .xlsx files)."""
+    return import_file(path, created_by, project_name)
+
+
+def write_template(path):
+    """Write an empty input template: Excel when path ends in .xlsx, otherwise CSV."""
+    if Path(path).suffix.lower() in EXCEL_SUFFIXES:
+        write_excel_template(path)
+    else:
+        write_csv_template(path)
+
+
+def write_excel_template(path):
+    """Write an empty Excel template: sheet BOQ with the header, and a help sheet."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "BOQ"
+    sheet.append(list(CSV_COLUMNS))
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F3A5F")
+    for column, width in zip("ABCDEF", (42, 10, 12, 14, 20, 30)):
+        sheet.column_dimensions[column].width = width
+    sheet.column_dimensions["E"].number_format = "@"
+    sheet.freeze_panes = "A2"
+    help_sheet = book.create_sheet("คำอธิบาย")
+    for row in (("คอลัมน์", "ต้องมี", "ความหมาย"),
+                ("item_name", "ต้องมี", "ชื่อวัสดุ (ไม่เกิน 255 ตัวอักษร)"),
+                ("unit", "ต้องมี", "หน่วย เช่น ถุง, เส้น, ตร.ม."),
+                ("quantity", "ต้องมี", "จำนวน มากกว่า 0"),
+                ("unit_price", "ไม่บังคับ", "ราคาต่อหน่วย (ใช้เมื่อไม่ได้ผูกกับสินค้า)"),
+                ("commodity_code", "ไม่บังคับ", "รหัส สนค. 16 หลัก ผูกราคาให้อัตโนมัติ"),
+                ("note", "ไม่บังคับ", "หมายเหตุ")):
+        help_sheet.append(row)
+    for cell in help_sheet[1]:
+        cell.font = Font(bold=True)
+    for column, width in zip("ABC", (18, 12, 50)):
+        help_sheet.column_dimensions[column].width = width
+    book.save(path)
 
 
 def write_csv_template(path):
@@ -379,8 +493,30 @@ def _read_text(source):
     return str(source)
 
 
+def _required_mapping(fieldnames):
+    mapping = _map_headers(fieldnames)
+    missing = [c for c in ("item_name", "unit", "quantity") if c not in mapping]
+    if missing:
+        raise ValueError("ไม่พบคอลัมน์ที่ต้องมี: " + ", ".join(missing)
+                         + f" (คอลัมน์ในไฟล์: {', '.join(n for n in fieldnames if n)})")
+    return mapping
+
+
+def _cell_text(value):
+    """An Excel cell as text: whole numbers without '.0', dates as YYYY-MM-DD."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, (datetime, date)):
+        return value.strftime("%Y-%m-%d")
+    return str(value).strip()
+
+
 def _map_headers(fieldnames):
-    lowered = {name.strip().lower(): name for name in fieldnames if name}
+    lowered = {str(name).strip().lower(): name for name in fieldnames if name}
     mapping = {}
     for column, aliases in CSV_ALIASES.items():
         for alias in aliases:
