@@ -17,16 +17,25 @@ Each team member writes at least one report (one insight each, see the course br
 
 2. Register it below by adding ONE line (edit only your own line):
 
-       from analytics.price_by_store import run as price_by_store
+       from analytics import price_gap
        REPORTS = [
-           {"title": "เทียบราคาตามร้าน", "owner": "ชื่อเจ้าของ", "run": price_by_store},
+           ...,
+           {"title": "ชื่อรายงาน", "owner": "ชื่อเจ้าของ", "run": price_gap.run},
        ]
 
 The insight and action text may be built from the query result (f-strings), so they stay
 true when the data changes. Do the analysis in SQL; Python only formats the result.
 """
 
-REPORTS = []
+from analytics import spec_spread, store_coverage, store_vs_tpso, unit_converted
+
+# Fill in "owner" with the member who presents and explains each report.
+REPORTS = [
+    {"title": "1. ราคาร้านค้าเทียบราคากลาง สนค.", "owner": "", "run": store_vs_tpso.run},
+    {"title": "2. ปูน เหล็ก อิฐ: เทียบหลังแปลงหน่วย", "owner": "", "run": unit_converted.run},
+    {"title": "3. ร้านไหนมีของครบที่สุด", "owner": "", "run": store_coverage.run},
+    {"title": "4. ส่วนต่างราคาระหว่างยี่ห้อ/รุ่น ขนาดเดียวกัน", "owner": "", "run": spec_spread.run},
+]
 
 
 def run_report(report):
