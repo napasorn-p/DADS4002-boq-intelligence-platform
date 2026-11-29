@@ -20,7 +20,7 @@ Each team member writes at least one report (one insight each, see the course br
        from analytics import price_gap
        REPORTS = [
            ...,
-           {"title": "ชื่อรายงาน", "owner": "ชื่อเจ้าของ", "run": price_gap.run},
+           {"title": "ชื่อรายงาน", "run": price_gap.run},
        ]
 
 The insight and action text may be built from the query result (f-strings), so they stay
@@ -29,12 +29,11 @@ true when the data changes. Do the analysis in SQL; Python only formats the resu
 
 from analytics import spec_spread, store_coverage, store_vs_tpso, unit_converted
 
-# Fill in "owner" with the member who presents and explains each report.
 REPORTS = [
-    {"title": "1. ราคาร้านค้าเทียบราคากลาง สนค.", "owner": "", "run": store_vs_tpso.run},
-    {"title": "2. ปูน เหล็ก อิฐ: เทียบหลังแปลงหน่วย", "owner": "", "run": unit_converted.run},
-    {"title": "3. ร้านไหนมีของครบที่สุด", "owner": "", "run": store_coverage.run},
-    {"title": "4. ส่วนต่างราคาระหว่างยี่ห้อ/รุ่น ขนาดเดียวกัน", "owner": "", "run": spec_spread.run},
+    {"title": "1. ราคาร้านค้าเทียบราคากลาง สนค.", "run": store_vs_tpso.run},
+    {"title": "2. ปูน เหล็ก อิฐ: เทียบหลังแปลงหน่วย", "run": unit_converted.run},
+    {"title": "3. ร้านไหนมีของครบที่สุด", "run": store_coverage.run},
+    {"title": "4. ส่วนต่างราคาระหว่างยี่ห้อ/รุ่น ขนาดเดียวกัน", "run": spec_spread.run},
 ]
 
 
