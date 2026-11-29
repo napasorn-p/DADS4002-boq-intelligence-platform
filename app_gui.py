@@ -5,7 +5,7 @@ the window; it is given the insight reports by main.py. Needs a computer with a 
 and Tkinter (comes with Python on Windows and macOS).
 
 Three tabs:
-  กรอกข้อมูล   1) add materials by searching prices or uploading a CSV file,
+  กรอกข้อมูล   1) add materials by searching prices or uploading an Excel (.xlsx) or CSV file,
                2) your list: click a line to see every store's price and change the
                   quantity; delete with undo. The total uses the cheapest price per line.
   ผลวิเคราะห์  total, how many lines have a price, which store is cheaper more often,
@@ -353,7 +353,7 @@ class App(tk.Tk):
         segment = tk.Frame(box, bg=C["seg"], padx=4, pady=4)
         segment.pack(anchor="w", pady=(16, 16))
         self.method_buttons = {}
-        for key, text in (("search", "ค้นหาทีละรายการ"), ("csv", "อัปโหลดไฟล์ CSV")):
+        for key, text in (("search", "ค้นหาทีละรายการ"), ("csv", "อัปโหลดไฟล์ Excel / CSV")):
             button = Btn(segment, text, lambda k=key: self.set_method(k), "seg_off",
                          font=FONT["base"], padx=16, pady=5)
             button.pack(side="left", padx=(0, 4))
@@ -387,7 +387,8 @@ class App(tk.Tk):
             width = drop.winfo_width()
             drop.create_rectangle(2, 2, width - 3, 117, outline="#B8C2D0", dash=(6, 4), width=1.5)
             drop.create_text(width / 2, 42, text="⇪", font=FONT["h1"], fill=C["orange"])
-            drop.create_text(width / 2, 74, text="คลิกเพื่อเลือกไฟล์ CSV", font=FONT["big_bold"],
+            drop.create_text(width / 2, 74, text="คลิกเพื่อเลือกไฟล์ Excel (.xlsx) หรือ CSV",
+                             font=FONT["big_bold"],
                              fill=C["text"])
             drop.create_text(width / 2, 98, font=FONT["base"], fill=C["muted"],
                              text="คอลัมน์ที่ต้องมี: item_name, unit, quantity · ไม่บังคับ: "
@@ -396,10 +397,10 @@ class App(tk.Tk):
         drop.bind("<Button-1>", lambda _e: self.import_csv())
         csv_row = tk.Frame(self.csv_panel, bg=C["card"])
         csv_row.pack(fill="x", pady=(10, 0))
-        para(csv_row, "ไฟล์ CSV จะถูกบันทึกเป็นโครงการใหม่ 1 โครงการ "
-                      "(ใช้รูปแบบเดียวกับไฟล์ตัวอย่าง templates/boq_input_template.csv)").pack(
+        para(csv_row, "ไฟล์ 1 ไฟล์ = โครงการใหม่ 1 โครงการ · ใช้หัวตารางตามไฟล์แม่แบบ "
+                      "(templates/boq_input_template.xlsx หรือ .csv)").pack(
             side="left", fill="x", expand=True)
-        Btn(csv_row, "บันทึกไฟล์แม่แบบ CSV", self.save_template, "outline",
+        Btn(csv_row, "บันทึกไฟล์แม่แบบ", self.save_template, "outline",
             font=FONT["base"], padx=12, pady=4).pack(side="right")
 
     def _build_list_card(self, body):
@@ -578,11 +579,13 @@ class App(tk.Tk):
                      lambda _r: self.load())
 
     def import_csv(self):
-        path = filedialog.askopenfilename(parent=self, title="เลือกไฟล์ CSV",
-                                          filetypes=(("CSV", "*.csv"), ("ทุกไฟล์", "*.*")))
+        path = filedialog.askopenfilename(
+            parent=self, title="เลือกไฟล์ Excel หรือ CSV",
+            filetypes=(("Excel หรือ CSV", "*.xlsx *.xlsm *.csv"), ("Excel", "*.xlsx *.xlsm"),
+                       ("CSV", "*.csv"), ("ทุกไฟล์", "*.*")))
         if not path:
             return
-        result = self.run(lambda: boq_store.import_csv(path, self.user_var.get()))
+        result = self.run(lambda: boq_store.import_file(path, self.user_var.get()))
         if not isinstance(result, tuple):
             return
         batch_id, saved, errors = result
@@ -590,19 +593,19 @@ class App(tk.Tk):
         if errors:
             shown = "\n".join(f"แถว {row}: {text}" for row, text in errors[:15])
             more = f"\n... และอีก {len(errors) - 15} แถว" if len(errors) > 15 else ""
-            messagebox.showwarning("อัปโหลด CSV",
+            messagebox.showwarning("อัปโหลดไฟล์",
                                    f"{message}\nไม่ได้บันทึก {len(errors)} แถว:\n{shown}{more}",
                                    parent=self)
         self.load(select=batch_id)
         self._toast(message)
 
     def save_template(self):
-        path = filedialog.asksaveasfilename(parent=self, title="บันทึกไฟล์แม่แบบ CSV",
-                                            defaultextension=".csv",
-                                            initialfile="boq_input_template.csv",
-                                            filetypes=(("CSV", "*.csv"),))
+        path = filedialog.asksaveasfilename(parent=self, title="บันทึกไฟล์แม่แบบ",
+                                            defaultextension=".xlsx",
+                                            initialfile="boq_input_template.xlsx",
+                                            filetypes=(("Excel", "*.xlsx"), ("CSV", "*.csv")))
         if path:
-            self.run(lambda: boq_store.write_csv_template(path),
+            self.run(lambda: boq_store.write_template(path),
                      lambda _r: self._toast("บันทึกไฟล์แม่แบบแล้ว"))
 
     # ---------- search ----------
@@ -718,6 +721,19 @@ class App(tk.Tk):
                  lambda _r: (self._toast(f"บันทึกจำนวน \"{line['item_name']}\" แล้ว"),
                              self.load()))
 
+    def use_similar(self, line, item):
+        """Link the line to a similar store product after the user confirms it."""
+        question = (f"ใช้ \"{item['name']}\" เทียบราคาแทน \"{line['item_name']}\" ?\n\n"
+                    f"ระบบจะใช้ราคาของทุกร้านที่ขายสินค้านี้ ({item['store_count']} ร้าน) "
+                    "ชื่อ หน่วย และจำนวนของรายการยังเหมือนเดิม")
+        if line["product_id"] is not None:
+            question += "\nรายการนี้ผูกกับสินค้าอื่นอยู่ (เช่นรหัส สนค.) จะเปลี่ยนเป็นสินค้านี้แทน"
+        if not messagebox.askyesno("ใช้สินค้านี้เทียบราคา", question, parent=self):
+            return
+        self.run(lambda: boq_store.link_product(line["line_id"], item["product_id"]),
+                 lambda _r: (self._toast(f"เทียบ \"{line['item_name']}\" กับ "
+                                         f"\"{item['name']}\" แล้ว"), self.load()))
+
     def delete_line(self, line):
         def done(_result):
             self.removed = {"batch_id": self.batch_id, "item_name": line["item_name"],
@@ -797,7 +813,7 @@ class App(tk.Tk):
         if not rows:
             empty = tk.Frame(self.rows_frame, bg=C["soft2"], padx=16, pady=26)
             empty.pack(fill="x")
-            text = ("ยังไม่มีรายการ — ค้นหาวัสดุด้านบนแล้วกด \"เพิ่ม\" หรืออัปโหลดไฟล์ CSV"
+            text = ("ยังไม่มีรายการ — ค้นหาวัสดุด้านบนแล้วกด \"เพิ่ม\" หรืออัปโหลดไฟล์ Excel / CSV"
                     if not self.lines else "ไม่มีรายการในกลุ่มนี้")
             label(empty, text, "big", "muted", "soft2", anchor="center").pack(fill="x")
         else:
@@ -901,7 +917,7 @@ class App(tk.Tk):
             boxes.append(("ราคากลาง สนค. รวม VAT 7%", "ยังไม่มีราคาร้านค้าสำหรับสินค้านี้",
                           f"{baht(best['price'])} / {line['unit']}", True))
         elif best and best["kind"] == "typed":
-            boxes.append(("ราคาที่กรอก", "ราคาต่อหน่วยจากไฟล์ CSV หรือที่กรอกไว้",
+            boxes.append(("ราคาที่กรอก", "ราคาต่อหน่วยจากไฟล์ที่อัปโหลด หรือที่กรอกไว้",
                           f"{baht(best['price'])} / {line['unit']}", True))
         for title, note, price, is_best in boxes:
             box = tk.Frame(detail, bg=C["soft"], padx=16, pady=10)
@@ -924,6 +940,39 @@ class App(tk.Tk):
             text = (f"ราคากลาง สนค. รวม VAT: {baht(tpso['price_vat'])} / {tpso['unit']}"
                     f" · {tpso['name']}")
         para(detail, text, "small", "muted").pack(fill="x", pady=(4, 0))
+        if line["store_count_priced"] == 0:
+            self._render_similar(detail, line)
+
+    def _render_similar(self, detail, line):
+        """Store products with a similar name and the same unit; linked only on click."""
+        found = self.run(lambda: boq_pricing.similar_store_items(
+            line["item_name"], line["unit"], line["note"]))
+        if not isinstance(found, list):
+            found = []
+        box = tk.Frame(detail, bg=C["card"], highlightthickness=1,
+                       highlightbackground=C["border"], padx=14, pady=10)
+        box.pack(fill="x", pady=(10, 0))
+        label(box, "สินค้าร้านค้าที่ชื่อใกล้เคียง (หน่วยเดียวกัน)", "bold").pack(anchor="w")
+        if not found:
+            para(box, f"ยังไม่มีสินค้าใกล้เคียงที่ร้านค้าขายเป็น{line['unit']} "
+                      "จึงยังเทียบราคาระหว่างร้านไม่ได้", "small").pack(fill="x", pady=(2, 0))
+            return
+        para(box, "ตรวจให้แน่ใจว่าเป็นสินค้าเดียวกันก่อนกด \"ใช้สินค้านี้เทียบ\" "
+                  "ระบบจะใช้ราคาของทุกร้านที่ขายสินค้านั้น", "small").pack(fill="x", pady=(2, 6))
+        for item in found:
+            row = tk.Frame(box, bg=C["card"], pady=6)
+            row.pack(fill="x")
+            row.columnconfigure(0, weight=1)
+            texts = tk.Frame(row, bg=C["card"])
+            texts.grid(row=0, column=0, sticky="we")
+            para(texts, item["name"], "bold", "text").pack(fill="x")
+            info = (f"มีราคา {item['store_count']} ร้าน · เริ่ม {baht(item['min_price'])} / "
+                    f"{item['unit']} · ชื่อคล้ายกัน {item['score'] * 100:.0f}%")
+            if item["estimate_only"]:
+                info += f" · {boq_pricing.ESTIMATE_LABEL}"
+            label(texts, info, "small", "muted").pack(anchor="w")
+            Btn(row, "ใช้สินค้านี้เทียบ", lambda i=item: self.use_similar(line, i), "accent",
+                font=FONT["bold"], padx=14, pady=4).grid(row=0, column=1, padx=(12, 0))
 
     # ---------- drawing: analysis tab ----------
 

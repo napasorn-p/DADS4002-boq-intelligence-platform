@@ -156,6 +156,85 @@ class BoqStoreTest(unittest.TestCase):
         rows, errors = boq_store.read_csv(path)
         self.assertEqual((rows, errors), ([], []))
 
+    # --- Excel ---
+
+    def write_xlsx(self, rows, sheets_before=()):
+        from openpyxl import Workbook
+        book = Workbook()
+        first = book.active
+        for title, content in sheets_before:  # e.g. a cover sheet before the BOQ sheet
+            first.title = title
+            for row in content:
+                first.append(row)
+            first = book.create_sheet("BOQ")
+        for row in rows:
+            first.append(row)
+        path = Path(tempfile.mkdtemp()) / "boq.xlsx"
+        book.save(path)
+        self.addCleanup(path.unlink)
+        return path
+
+    def test_excel_import_with_errors(self):
+        code = self.tpso["commodity_code"]
+        path = self.write_xlsx([
+            ["item_name", "unit", "quantity", "unit_price", "commodity_code", "note"],
+            ["รายการ A", self.tpso["unit"], 2, None, int(code), None],  # code typed as a number
+            ["รายการ B", "ชิ้น", 1000, 12.5, None, "ok"],
+            [None, None, None, None, None, None],
+            [None, "ชิ้น", 1, None, None, None],
+            ["รายการ D", "ชิ้น", -1, None, None, None],
+        ])
+        batch_id, saved, errors = boq_store.import_file(path, TEST_USER)
+        self.created.append(batch_id)
+        self.assertEqual(saved, 2)
+        self.assertEqual([number for number, _ in errors], [5, 6])  # Excel row numbers
+        batch = boq_store.get_batch(batch_id)
+        self.assertEqual((batch["input_method"], batch["status"], batch["file_name"]),
+                         ("csv", "has_error", "boq.xlsx"))
+        lines = boq_store.list_lines(batch_id)
+        self.assertEqual(lines[0]["product_id"], self.tpso["id"])  # leading zeros restored
+        self.assertEqual((lines[1]["quantity"], lines[1]["unit_price"]),
+                         (Decimal("1000.00"), Decimal("12.50")))
+
+    def test_excel_thai_headers_on_second_sheet(self):
+        path = self.write_xlsx(
+            [["ชื่อวัสดุ", "หน่วย", "จำนวน", "ราคาต่อหน่วย"], ["ปูน", "ถุง", 3, 120]],
+            sheets_before=[("ปก", [["BOQ บ้านตัวอย่าง"], ["ผู้จัดทำ", "ทีม"]])])
+        rows, errors = boq_store.read_excel(path)
+        self.assertEqual(errors, [])
+        self.assertEqual([(r["item_name"], r["unit"], r["quantity"], r["unit_price"]) for r in rows],
+                         [("ปูน", "ถุง", Decimal("3"), Decimal("120"))])
+
+    def test_excel_missing_columns_and_old_format(self):
+        with self.assertRaises(ValueError) as caught:
+            boq_store.read_excel(self.write_xlsx([["name_only"], ["x"]]))
+        self.assertIn("unit", str(caught.exception))
+        with self.assertRaises(ValueError) as caught:
+            boq_store.read_file("old_file.xls")
+        self.assertIn(".xlsx", str(caught.exception))
+
+    def test_excel_template_written(self):
+        path = Path(tempfile.mkdtemp()) / "t.xlsx"
+        boq_store.write_template(path)
+        self.addCleanup(path.unlink)
+        self.assertEqual(boq_store.read_file(path), ([], []))
+        shipped = boq_store.read_file("templates/boq_input_template.xlsx")
+        self.assertEqual(shipped, ([], []))
+
+    def test_link_product(self):
+        batch_id = boq_store.create_batch("link", TEST_USER)
+        self.created.append(batch_id)
+        line_id = boq_store.add_line(batch_id, "ชื่อของผู้ใช้", "ชิ้น", 2)
+        boq_store.link_product(line_id, self.tpso["id"])
+        line = boq_store.list_lines(batch_id)[0]
+        self.assertEqual((line["product_id"], line["item_name"], line["unit"]),
+                         (self.tpso["id"], "ชื่อของผู้ใช้", "ชิ้น"))
+        with self.assertRaises(ValueError):
+            boq_store.link_product(line_id, -1)
+        boq_store.set_status(batch_id, "confirmed")
+        with self.assertRaises(ValueError):
+            boq_store.link_product(line_id, None)
+
     def test_search_products_is_read_only_lookup(self):
         word = self.tpso["product_name"].split()[0]
         found = boq_store.search_products(word, limit=5)
