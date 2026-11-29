@@ -35,6 +35,9 @@ Each team member writes at least one report (one insight each, see the course br
             "chart": price_gap.chart},
        ]
 
+   "filters" and "chart" are optional. Add "table": False to hide the result table
+   under the chart (the table can still be saved as CSV).
+
 The insight and note text may be built from the query result (f-strings), so they stay
 true when the data changes. Do the analysis in SQL; Python only formats and draws.
 """
@@ -43,11 +46,11 @@ from analytics import spec_spread, store_coverage, store_vs_tpso, unit_converted
 
 REPORTS = [
     {"title": "1. ราคาร้านค้าเทียบราคากลาง สนค.", "run": store_vs_tpso.run,
-     "filters": store_vs_tpso.filters, "chart": store_vs_tpso.chart},
+     "filters": store_vs_tpso.filters, "chart": store_vs_tpso.chart, "table": False},
     {"title": "2. ปูน เหล็ก อิฐ: เทียบหลังแปลงหน่วย", "run": unit_converted.run,
-     "filters": unit_converted.filters, "chart": unit_converted.chart},
+     "filters": unit_converted.filters, "chart": unit_converted.chart, "table": False},
     {"title": "3. ร้านไหนมีของครบที่สุด", "run": store_coverage.run,
-     "filters": store_coverage.filters, "chart": store_coverage.chart},
+     "filters": store_coverage.filters, "chart": store_coverage.chart, "table": False},
     {"title": "4. ส่วนต่างราคาระหว่างยี่ห้อ/รุ่น ขนาดเดียวกัน", "run": spec_spread.run,
      "filters": spec_spread.filters, "chart": spec_spread.chart},
 ]
@@ -92,19 +95,50 @@ def run_report(report, choices=None):
             "chart_data": result.get("chart_data")}
 
 
-THAI_FONTS = ["Leelawadee UI", "Tahoma", "Thonburi", "Ayuthaya", "Noto Sans Thai", "Sarabun",
-              "Loma", "Garuda", "Norasi"]
+# Thai fonts to try, most common first (Windows, macOS, Linux).
+THAI_FONTS = ["Tahoma", "Leelawadee UI", "Leelawadee", "Thonburi", "Ayuthaya", "Sukhumvit Set",
+              "Loma", "Garuda", "Norasi", "Noto Sans Thai", "Sarabun"]
+# Vowels and tone marks written above/below a letter (ั ิ ี ึ ื ุ ู ็ ่ ้ ๊ ๋ ์).
+THAI_MARKS = [0x0E31, *range(0x0E34, 0x0E3B), *range(0x0E47, 0x0E4F)]
+_chart_font = []
+
+
+def _marks_have_no_width(path):
+    """matplotlib places letters one after another without Thai text shaping, so a
+    font only looks right if its vowel and tone marks take no width; otherwise
+    "ร้าน" shows as "ร ้าน"."""
+    from matplotlib import ft2font
+    try:
+        font = ft2font.FT2Font(path)
+        if not all(font.get_char_index(code) for code in THAI_MARKS):
+            return False
+        return all(font.load_char(code).horiAdvance == 0 for code in THAI_MARKS)
+    except Exception:
+        return False
+
+
+def chart_font():
+    """Name of the Thai font charts use: the first installed one whose marks take no
+    width, else the first installed Thai font, else None. Chosen once."""
+    if not _chart_font:
+        from matplotlib import font_manager
+        files = {}
+        for entry in font_manager.fontManager.ttflist:
+            if entry.style == "normal" and entry.weight in (400, "normal", "regular"):
+                files.setdefault(entry.name, entry.fname)
+        installed = [name for name in THAI_FONTS if name in files]
+        good = [name for name in installed if _marks_have_no_width(files[name])]
+        _chart_font.append((good or installed or [None])[0])
+    return _chart_font[0]
 
 
 def new_figure():
     """A matplotlib Figure with a font that can show Thai on this computer."""
     import matplotlib
-    from matplotlib import font_manager
     from matplotlib.figure import Figure
-    installed = {f.name for f in font_manager.fontManager.ttflist}
-    thai = [name for name in THAI_FONTS if name in installed]
-    if thai:
-        matplotlib.rcParams["font.family"] = thai[:1] + ["DejaVu Sans"]
+    font = chart_font()
+    if font:
+        matplotlib.rcParams["font.family"] = [font, "DejaVu Sans"]
     matplotlib.rcParams["axes.unicode_minus"] = False  # Thai fonts lack the minus sign
     return Figure(figsize=(10, 4), dpi=100, facecolor="white")
 

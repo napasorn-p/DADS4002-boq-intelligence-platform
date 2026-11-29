@@ -10,8 +10,9 @@ Three tabs:
                   quantity; delete with undo. The total uses the cheapest price per line.
   ผลวิเคราะห์  total, how many lines have a price, which store is cheaper more often,
                store-by-store comparison and cost by category.
-  Insight      the SQL reports (analytics/): filters, a chart, the insight, a short
-               note on reading the chart and the table; save as CSV or the chart as PNG.
+  Insight      the SQL reports (analytics/), shown straight away: filters, a chart, the
+               insight, a short note on reading the chart and (if the report wants
+               it) the table; save the table as CSV or the chart as PNG.
 A bar at the bottom shows how many rows each table has (the brief asks for 30+).
 
 Each list is one batch (user_input_batch) with its lines (user_input_line); every
@@ -1210,8 +1211,6 @@ class App(tk.Tk):
                 font=FONT["base"], padx=10, pady=3).pack(side="right", padx=(6, 0))
         Btn(top, "บันทึกเป็น CSV", lambda: self.export_report(report), "outline",
             font=FONT["base"], padx=10, pady=3).pack(side="right", padx=(6, 0))
-        Btn(top, "รัน", lambda: self._show_report(report, content), "navy",
-            font=FONT["bold"], padx=16, pady=3).pack(side="right")
         choices = self._report_choices(report)
         if choices:
             filter_row = tk.Frame(box, bg=C["card"])
@@ -1227,6 +1226,8 @@ class App(tk.Tk):
         content.pack(fill="x", pady=(12, 0))
         if report.get("title") in self.report_results:
             self._draw_report(content, report, self.report_results[report["title"]])
+        else:  # shown straight away; the filters above run it again
+            self._show_report(report, content)
 
     def _show_report(self, report, content):
         choices = self._chosen(report)
@@ -1267,6 +1268,8 @@ class App(tk.Tk):
         if result["note"]:
             label(content, "Note", "bold").pack(anchor="w", pady=(6, 0))
             para(content, result["note"], "base", "muted").pack(fill="x", pady=(0, 10))
+        if not report.get("table", True):  # the table can still be saved as CSV
+            return
         columns = result["columns"]
         holder = tk.Frame(content, bg=C["card"])
         holder.pack(fill="x")
@@ -1320,7 +1323,7 @@ class App(tk.Tk):
         """Save the chart shown for a report as a PNG picture (for slides)."""
         title = report.get("title", "report")
         if title not in self.report_results:
-            messagebox.showinfo("ยังไม่มีกราฟ", "กด \"รัน\" ก่อน แล้วค่อยบันทึกกราฟ", parent=self)
+            messagebox.showinfo("ยังไม่มีกราฟ", "รายงานนี้ยังแสดงผลไม่ได้ ดูข้อความในหน้า Insight", parent=self)
             return
         path = filedialog.asksaveasfilename(
             parent=self, title="บันทึกกราฟเป็น PNG", defaultextension=".png",

@@ -5,7 +5,8 @@ CONVERSIONS gives how many TPSO units one store unit is; the price comparison it
 is done in SQL. Every store price in the database is used.
 """
 
-from analytics.common import ALL, CENTRAL, VAT, empty_chart, store_color, stores, style_axes
+from analytics.common import (ALL, CENTRAL, TEXT, VAT, empty_chart, store_color, stores,
+                              style_axes)
 from db import query
 
 # item_id -> (material group, TPSO units in one store unit, where the number comes from)
@@ -66,6 +67,13 @@ def run(group=ALL, store=ALL):
     }
 
 
+def _value_labels(ax, bars, values, crowded):
+    """The price above each bar; turned sideways when the chart has many bars."""
+    texts = [("" if v is None else f"{v:,.0f}" if v >= 100 else f"{v:,.1f}") for v in values]
+    ax.bar_label(bars, texts, padding=2, fontsize=7 if crowded else 8, color=TEXT,
+                 rotation=90 if crowded else 0)
+
+
 def chart(result, fig):
     """Grouped bars per item: the converted central price, then each store's price."""
     rows = result["chart_data"]["rows"]
@@ -75,15 +83,20 @@ def chart(result, fig):
     items = list(dict.fromkeys(r["item_name"] for r in rows))
     shops = [s for s in stores() if any(r["store_name"] == s for r in rows)]
     width = 0.8 / (len(shops) + 1)
+    crowded = len(items) * (len(shops) + 1) > 14
     fig.set_size_inches(10, 4.2)
     central = [float(next(r["tpso_per_unit"] for r in rows if r["item_name"] == i)) for i in items]
     xs = range(len(items))
-    ax.bar([x - 0.4 + width / 2 for x in xs], central, width, color=CENTRAL,
-           edgecolor="white", linewidth=2, label="ราคากลาง +VAT (แปลงหน่วย)")
+    bars = ax.bar([x - 0.4 + width / 2 for x in xs], central, width, color=CENTRAL,
+                  edgecolor="white", linewidth=2, label="ราคากลาง +VAT (แปลงหน่วย)")
+    _value_labels(ax, bars, central, crowded)
     for k, shop in enumerate(shops, start=1):
         prices = {r["item_name"]: float(r["store_price"]) for r in rows if r["store_name"] == shop}
-        ax.bar([x - 0.4 + width * (k + 0.5) for x in xs], [prices.get(i, 0) for i in items], width,
-               color=store_color(shop), edgecolor="white", linewidth=2, label=shop)
+        values = [prices.get(i) for i in items]
+        bars = ax.bar([x - 0.4 + width * (k + 0.5) for x in xs], [v or 0 for v in values], width,
+                      color=store_color(shop), edgecolor="white", linewidth=2, label=shop)
+        _value_labels(ax, bars, values, crowded)
+    ax.margins(y=0.12)
     ax.set_xticks(list(xs), [i.split(" (")[0][:24] for i in items])
     ax.set_ylabel("บาท ต่อหน่วยร้าน")
     style_axes(ax)
