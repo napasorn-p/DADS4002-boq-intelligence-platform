@@ -720,6 +720,19 @@ class App(tk.Tk):
                  lambda _r: (self._toast(f"บันทึกจำนวน \"{line['item_name']}\" แล้ว"),
                              self.load()))
 
+    def use_similar(self, line, item):
+        """Link the line to a similar store product after the user confirms it."""
+        question = (f"ใช้ \"{item['name']}\" เทียบราคาแทน \"{line['item_name']}\" ?\n\n"
+                    f"ระบบจะใช้ราคาของทุกร้านที่ขายสินค้านี้ ({item['store_count']} ร้าน) "
+                    "ชื่อ หน่วย และจำนวนของรายการยังเหมือนเดิม")
+        if line["product_id"] is not None:
+            question += "\nรายการนี้ผูกกับสินค้าอื่นอยู่ (เช่นรหัส สนค.) จะเปลี่ยนเป็นสินค้านี้แทน"
+        if not messagebox.askyesno("ใช้สินค้านี้เทียบราคา", question, parent=self):
+            return
+        self.run(lambda: boq_store.link_product(line["line_id"], item["product_id"]),
+                 lambda _r: (self._toast(f"เทียบ \"{line['item_name']}\" กับ "
+                                         f"\"{item['name']}\" แล้ว"), self.load()))
+
     def delete_line(self, line):
         def done(_result):
             self.removed = {"batch_id": self.batch_id, "item_name": line["item_name"],
@@ -926,6 +939,39 @@ class App(tk.Tk):
             text = (f"ราคากลาง สนค. รวม VAT: {baht(tpso['price_vat'])} / {tpso['unit']}"
                     f" · {tpso['name']}")
         para(detail, text, "small", "muted").pack(fill="x", pady=(4, 0))
+        if line["store_count_priced"] == 0:
+            self._render_similar(detail, line)
+
+    def _render_similar(self, detail, line):
+        """Store products with a similar name and the same unit; linked only on click."""
+        found = self.run(lambda: boq_pricing.similar_store_items(
+            line["item_name"], line["unit"], line["note"]))
+        if not isinstance(found, list):
+            found = []
+        box = tk.Frame(detail, bg=C["card"], highlightthickness=1,
+                       highlightbackground=C["border"], padx=14, pady=10)
+        box.pack(fill="x", pady=(10, 0))
+        label(box, "สินค้าร้านค้าที่ชื่อใกล้เคียง (หน่วยเดียวกัน)", "bold").pack(anchor="w")
+        if not found:
+            para(box, f"ยังไม่มีสินค้าใกล้เคียงที่ร้านค้าขายเป็น{line['unit']} "
+                      "จึงยังเทียบราคาระหว่างร้านไม่ได้", "small").pack(fill="x", pady=(2, 0))
+            return
+        para(box, "ตรวจให้แน่ใจว่าเป็นสินค้าเดียวกันก่อนกด \"ใช้สินค้านี้เทียบ\" "
+                  "ระบบจะใช้ราคาของทุกร้านที่ขายสินค้านั้น", "small").pack(fill="x", pady=(2, 6))
+        for item in found:
+            row = tk.Frame(box, bg=C["card"], pady=6)
+            row.pack(fill="x")
+            row.columnconfigure(0, weight=1)
+            texts = tk.Frame(row, bg=C["card"])
+            texts.grid(row=0, column=0, sticky="we")
+            para(texts, item["name"], "bold", "text").pack(fill="x")
+            info = (f"มีราคา {item['store_count']} ร้าน · เริ่ม {baht(item['min_price'])} / "
+                    f"{item['unit']} · ชื่อคล้ายกัน {item['score'] * 100:.0f}%")
+            if item["estimate_only"]:
+                info += f" · {boq_pricing.ESTIMATE_LABEL}"
+            label(texts, info, "small", "muted").pack(anchor="w")
+            Btn(row, "ใช้สินค้านี้เทียบ", lambda i=item: self.use_similar(line, i), "accent",
+                font=FONT["bold"], padx=14, pady=4).grid(row=0, column=1, padx=(12, 0))
 
     # ---------- drawing: analysis tab ----------
 

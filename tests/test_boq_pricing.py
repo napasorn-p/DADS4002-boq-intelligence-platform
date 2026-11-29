@@ -48,6 +48,13 @@ class PriceLineTest(unittest.TestCase):
         self.assertEqual(forms[0], boq_pricing.normalize("ท่อ PVC"))
         self.assertIn(boq_pricing.normalize("ท่อพีวีซี"), forms)
 
+    def test_similarity(self):
+        sim = boq_pricing.similarity
+        self.assertEqual(sim("กระเบื้อง 60×60", "กระเบื้อง 60 x 60"), 1.0)  # sizes written alike
+        self.assertGreater(sim("อิฐมวลเบา", "อิฐมวลเบามาตรฐาน 7.5 ซม."),
+                           sim("อิฐมวลเบา", "อิฐมอญแดง 2 รู"))
+        self.assertEqual(sim("", "อะไรก็ได้"), 0.0)
+
     def test_store_without_price_shows_status(self):
         result = boq_pricing.price_line(
             line(), [retail("ร้าน A", "139"), retail("ร้าน B", None, availability="quote_only")],
@@ -147,6 +154,27 @@ class PricedLinesDatabaseTest(unittest.TestCase):
                          " AND store_name = %s AND price IS NOT NULL"
                          " AND NOT (price_basis <=> 'estimate')", (store,))
             self.assertEqual(rows[0]["n"], 0, store)
+
+    def test_similar_store_items(self):
+        found = boq_pricing.similar_store_items("กระเบื้องพื้น", "ตร.ม.", "60×60 ซม.")
+        if not found:
+            self.skipTest("no tile prices loaded")
+        self.assertIn("60x60", found[0]["name"])
+        self.assertTrue(all(item["unit"] == "ตร.ม." for item in found))  # same unit only
+        self.assertEqual(found, sorted(found, key=lambda f: -f["score"]))
+        self.assertEqual(boq_pricing.similar_store_items("เต้ารับไฟฟ้า", "ชุด"), [])
+
+    def test_similar_item_link_compares_stores(self):
+        found = boq_pricing.similar_store_items("ปูนซีเมนต์ 50 กก", "ถุง")
+        if not found:
+            self.skipTest("no cement prices loaded")
+        line_id = boq_store.add_line(self.batch_id, "ปูนซีเมนต์ 50 กก", "ถุง", 4)
+        self.assertEqual(boq_pricing.priced_lines(self.batch_id)[0]["store_count_priced"], 0)
+        boq_store.link_product(line_id, found[0]["product_id"])
+        line = boq_pricing.priced_lines(self.batch_id)[0]
+        self.assertEqual(line["store_count_priced"], found[0]["store_count"])
+        self.assertEqual((line["item_name"], line["unit"]), ("ปูนซีเมนต์ 50 กก", "ถุง"))
+        self.assertEqual(line["best"]["price"], found[0]["min_price"])
 
     def test_search_materials(self):
         rows, _more = boq_pricing.search_materials("ปูน", limit=3)
