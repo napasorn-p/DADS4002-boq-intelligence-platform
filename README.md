@@ -14,7 +14,7 @@ DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน).
    python main.py
    ```
 
-   เลือกเมนู 5 ต้องเห็น `master_product 5,535 แถว`
+   เลือกเมนู 5 ต้องเห็น `master_product 5,646 แถว`
 
 - เปิด Codespace ครั้งต่อไป MySQL จะเปิดเอง
 - `git pull` แล้ว dump ใน `db/` เปลี่ยน ฐานข้อมูลจะถูก import ใหม่เอง (ตารางกลับเป็นตาม dump)
@@ -42,7 +42,7 @@ DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน).
 
 4. Import ฐานข้อมูลทีม: Workbench → Server → Data Import → Import from Self-Contained File → เลือก `db/boq_intelligence_dump.sql` → Start Import (ทำใหม่ทุกครั้งที่ dump ใน `db/` เปลี่ยน)
 5. คัดลอก `.env.example` เป็น `.env` แล้วใส่ `DB_USER` / `DB_PASSWORD` ของ MySQL ในเครื่องตัวเอง (`DB_NAME=boq_intelligence`)
-6. รัน `python main.py` แล้วเลือกเมนู 5 ต้องเห็น `master_product 5,535 แถว`
+6. รัน `python main.py` แล้วเลือกเมนู 5 ต้องเห็น `master_product 5,646 แถว`
 
 **ทดสอบ (ทั้งสองทาง)**
 
@@ -152,9 +152,12 @@ tests/                python -m unittest -v
   - The month already loaded is in `db/boq_intelligence_dump.sql`. To add more months, put the JSON files in `data_raw/` (git-ignored) and run `import_data.py` (see [Database](#database)).
   - The online endpoint `dataapi.moc.go.th/csi-indexes` was tested on 2026-11-23: it returns a national price **index** (`index_id`, `price_index`, base year 2015) and ignores `province_code`/`com_code`, so it cannot supply unit prices.
   - Only one month (ต.ค. 2569) is loaded so far; month-to-month trends need more months.
-- **Retail prices:** HomePro and เฮียเชษฐ prices read from the stores' web pages (Nov 2569), 74 rows in `material_prices_long`. Other stores (ไทวัสดุ, โกลบอลเฮ้าส์, ดูโฮม) have no verified prices yet; unverified estimates were left out. Websites are not scraped automatically.
+- **Retail prices (5 stores, 185 rows in `material_prices_long`, 37 items each):**
+  - โฮมโปร and เฮียเชษฐ: read from the stores' web pages (Nov 2569); 34 rows without a price (`not_sold`, `not_found`, `quote_only`).
+  - ไทวัสดุ, โกลบอลเฮ้าส์, ดูโฮม: **estimated** prices from an earlier Excel file, not checked against the stores (`price_basis = 'estimate'`, note "ราคาประเมินตลาดกลาง (จากไฟล์ Excel เดิม ไม่ได้ตรวจสอบ)"). Filter with `price_basis <> 'estimate'` (NULL-safe: `NOT (price_basis <=> 'estimate')`) when only observed prices should count.
+  - Websites are not scraped automatically.
 - National construction material index (Dataset 3) and standard construction prices (Dataset 4) are not mixed into the price tables. BOQCraft is a workflow reference, not a dataset.
-- **Real data only.** Never add made-up, sample or estimated prices to the database or the dump.
+- **Real data only.** Never add made-up or sample prices. Estimated prices must be labelled (`price_basis = 'estimate'` and a note on their source).
 
 ## Database
 
@@ -180,13 +183,13 @@ What the dump contains (made 2026-11-28 from the database owner's Workbench):
 
 | Table | Rows | Content |
 |---|---|---|
-| `master_product` | 5,535 | 5,461 TPSO + 74 retail |
+| `master_product` | 5,646 | 5,461 TPSO + 185 retail |
 | `tpso_price` | 5,461 | TPSO ส่วนกลาง, ต.ค. 2569 (one month), cash price excl. VAT and delivery |
-| `material_prices_long` | 74 | HomePro 37, เฮียเชษฐ 37, read from the stores' web pages in Nov 2569; 34 of them have no price (`not_sold`, `not_found`, `quote_only`) |
+| `material_prices_long` | 185 | 37 items × 5 stores: โฮมโปร, เฮียเชษฐ (web pages, Nov 2569; 34 without a price) and ไทวัสดุ, โกลบอลเฮ้าส์, ดูโฮม (estimates, `price_basis = 'estimate'`) |
 | `user_input_batch` | 0 | filled by the program |
 | `user_input_line` | 0 | filled by the program (GUI) |
 
-111 retail rows marked `estimate` (ไทวัสดุ, โกลบอลเฮ้าส์, ดูโฮม: unverified estimates from an old Excel file) and one test row in `user_input_batch` were left out, because the project uses real observed data only.
+Price rows are identical to the database owner's Workbench export of 2026-11-28 (`new_schema_1test`); one test row in `user_input_batch` ("บ้านตัวอย่าง") was left out.
 
 **Empty tables only.** In Workbench: File → Open SQL Script → `schema.sql` → Execute (⚡). Or:
 

@@ -35,10 +35,15 @@ class DatabaseTest(unittest.TestCase):
             " WHERE m.source <> 'TPSO' OR m.price <> t.priceCur OR m.commodity_code <> t.commodityCode")
         self.assertEqual(mismatched[0]["n"], 0)
 
-    def test_no_estimated_prices(self):
-        """Real data only: unverified estimates must not be in the database."""
-        rows = query("SELECT COUNT(*) AS n FROM master_product WHERE price_basis = %s", ("estimate",))
-        self.assertEqual(rows[0]["n"], 0)
+    def test_estimated_prices_are_labelled(self):
+        """Estimated store prices (not read from a store) must say so in price_basis and note."""
+        unlabelled = query(
+            "SELECT COUNT(*) AS n FROM master_product WHERE source = 'RETAIL'"
+            " AND note LIKE %s AND NOT (price_basis <=> 'estimate')", ("%ราคาประเมิน%",))
+        self.assertEqual(unlabelled[0]["n"], 0, "estimated prices must have price_basis 'estimate'")
+        no_note = query("SELECT COUNT(*) AS n FROM master_product"
+                        " WHERE price_basis = 'estimate' AND (note IS NULL OR note = '')")
+        self.assertEqual(no_note[0]["n"], 0, "estimated prices need a note saying where they come from")
 
 
 class MenuTest(unittest.TestCase):
