@@ -63,7 +63,7 @@ THAI_FONTS = ("IBM Plex Sans Thai", "Leelawadee UI", "Leelawadee", "Tahoma", "No
               "Thonburi", "Sukhumvit Set", "Loma")
 THAI_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.",
                "ต.ค.", "พ.ย.", "ธ.ค.")
-SEARCH_LIMIT = 6
+SEARCH_LIMIT = 8            # search results shown at first; "แสดงเพิ่ม" adds this many more
 FONT = {}  # filled in App._setup_fonts (fonts need a Tk window first)
 
 
@@ -205,6 +205,7 @@ class App(tk.Tk):
         self.configure(bg=C["bg"])
         self._setup_fonts()
         self.stores = []           # store names with retail prices
+        self.estimate_stores = set()  # stores whose every price is an estimate
         self.info = {}             # what the price data covers
         self.batches = []
         self.batch_id = None       # the list being edited
@@ -217,6 +218,7 @@ class App(tk.Tk):
         self.toast_text = ""
         self.show_all_pairs = False
         self._search_job = None
+        self.search_limit = SEARCH_LIMIT
         self._build_header()
         self.pages = {"input": ScrollPage(self), "insight": ScrollPage(self)}
         self._build_input_page(self.pages["input"].body)
@@ -329,7 +331,7 @@ class App(tk.Tk):
         label(hint, "ชื่อวัสดุ", "bold").pack(side="left")
         label(hint, "   เช่น ปูนกาว, เหล็ก, ท่อ PVC", "base", "muted").pack(side="left")
         self.query_var = tk.StringVar()
-        self.query_var.trace_add("write", lambda *_: self._schedule_search())
+        self.query_var.trace_add("write", lambda *_: self._schedule_search(new_text=True))
         self.search_entry = tk.Entry(self.search_panel, textvariable=self.query_var,
                                      font=FONT["big"], relief="flat", highlightthickness=1,
                                      highlightbackground=C["input"], highlightcolor=C["navy"],
@@ -435,6 +437,7 @@ class App(tk.Tk):
         """Read batches and the selected list from the database, then redraw."""
         if not self.stores:
             self.stores = self.run(boq_pricing.stores) or []
+            self.estimate_stores = self.run(boq_pricing.estimate_stores) or set()
             self.info = self.run(boq_pricing.source_info) or {}
         batches = self.run(boq_store.list_batches)
         if batches is None or batches is True:
@@ -566,7 +569,9 @@ class App(tk.Tk):
 
     # ---------- search ----------
 
-    def _schedule_search(self):
+    def _schedule_search(self, new_text=False):
+        if new_text:
+            self.search_limit = SEARCH_LIMIT
         if self._search_job:
             self.after_cancel(self._search_job)
         self._search_job = self.after(250, self.search)
@@ -574,12 +579,16 @@ class App(tk.Tk):
     def search(self):
         self._search_job = None
         text = self.query_var.get().strip()
-        result = ([], False)
+        result = None
         if text:
-            found = self.run(lambda: boq_pricing.search_materials(text, SEARCH_LIMIT))
-            if isinstance(found, tuple):
+            found = self.run(lambda: boq_pricing.find_products(text, self.search_limit))
+            if isinstance(found, dict):
                 result = found
-        self.render_hits(text, *result)
+        self.render_hits(text, result)
+
+    def show_more_hits(self):
+        self.search_limit += SEARCH_LIMIT
+        self.search()
 
     def _in_list(self, product):
         if product["source"] == "RETAIL" and product["item_id"]:
@@ -587,9 +596,16 @@ class App(tk.Tk):
                        for l in self.lines)
         return any(l["product_id"] == product["id"] for l in self.lines)
 
-    def render_hits(self, text, rows, more):
+    def store_title(self, store):
+        """Store name, marked when all its prices are estimates."""
+        if store in self.estimate_stores:
+            return f"{store} ({boq_pricing.ESTIMATE_LABEL})"
+        return store
+
+    def render_hits(self, text, result):
         clear(self.hits_frame)
-        self._last_hits = (text, rows, more)
+        self._last_hits = (text, result)
+        rows = result["rows"] if result else []
         if not text or not rows:
             message = ("พิมพ์ชื่อวัสดุเพื่อค้นหาราคา" if not text else
                        f"ไม่พบ \"{text}\" ลองใช้คำที่สั้นลง เช่น ปูน หรือ เหล็ก")
@@ -597,6 +613,11 @@ class App(tk.Tk):
             box.pack(fill="x")
             label(box, message, "base", "muted", "soft").pack(anchor="w")
             return
+        count_text = (f"พบ {result['total']:,} รายการ (ราคาร้านค้า {result['store_count']:,}"
+                      f" · ราคากลาง สนค. {result['tpso_count']:,}) · แสดง {len(rows):,} รายการแรก")
+        if result["synonyms"]:
+            count_text += " · รวมคำที่มีความหมายเดียวกัน: " + ", ".join(result["synonyms"][:4])
+        para(self.hits_frame, count_text, "small", "muted").pack(fill="x", pady=(0, 6))
         outer = tk.Frame(self.hits_frame, bg=C["border"])
         outer.pack(fill="x")
         inner = tk.Frame(outer, bg=C["card"], padx=6, pady=6)
@@ -610,8 +631,12 @@ class App(tk.Tk):
             names = tk.Frame(row, bg=C["card"])
             names.grid(row=0, column=0, sticky="we")
             para(names, product["product_name"], "bold", "text").pack(fill="x")
-            source = ("ราคากลาง สนค. (ก่อน VAT)" if product["source"] == "TPSO"
-                      else product["store_name"])
+            if product["source"] == "TPSO":
+                source = "ราคากลาง สนค. (ก่อน VAT)"
+            else:
+                source = product["store_name"]
+                if product.get("price_basis") == boq_pricing.ESTIMATE_BASIS:
+                    source += f" · {boq_pricing.ESTIMATE_LABEL}"
             label(names, f"{source} · ต่อ{product['unit']}", "small", "muted").pack(anchor="w")
             label(row, baht(product["price"]), "big_bold").grid(row=0, column=1, padx=16)
             has = self._in_list(product)
@@ -620,10 +645,10 @@ class App(tk.Tk):
                          font=FONT["bold"], padx=16, pady=5)
             button.set_kind("done" if has else "accent", enabled=not has)
             button.grid(row=0, column=2)
-        if more:
-            label(self.hits_frame, f"แสดง {len(rows)} รายการที่ถูกที่สุด · "
-                                   "พิมพ์ให้เจาะจงขึ้นเพื่อดูรายการอื่น", "small", "muted").pack(
-                anchor="w", pady=(6, 0))
+        more = min(SEARCH_LIMIT, result["total"] - len(rows))
+        if more > 0:
+            Btn(self.hits_frame, f"แสดงเพิ่มอีก {more} รายการ", self.show_more_hits, "outline",
+                font=FONT["base"], padx=14, pady=4).pack(anchor="w", pady=(8, 0))
 
     def _refresh_hits(self):
         if getattr(self, "_last_hits", None):
@@ -828,7 +853,9 @@ class App(tk.Tk):
                 has = store["price"] is not None
                 note = store["note"] if has else (store["status"] + (
                     f" · {store['note']}" if store["note"] else ""))
-                boxes.append((store["store"], note,
+                title = store["store"] + (f" · {boq_pricing.ESTIMATE_LABEL}"
+                                          if store.get("estimate") else "")
+                boxes.append((title, note,
                               f"{baht(store['price'])} / {line['unit']}" if has else "—",
                               bool(best and best["kind"] == "store"
                                    and best["label"] == store["store"])))
@@ -950,7 +977,7 @@ class App(tk.Tk):
                 top = tk.Frame(box, bg=C["card"])
                 top.pack(fill="x")
                 dot(top, color).pack(side="left", padx=(0, 8))
-                label(top, stat["store"], "bold").pack(side="left")
+                label(top, self.store_title(stat["store"]), "bold").pack(side="left")
                 label(top, f"  ·  มีราคา {stat['count']} จาก {multi} รายการ", "small",
                       "muted").pack(side="right")
                 label(top, baht(stat["total"]), "bold").pack(side="right")
@@ -993,6 +1020,9 @@ class App(tk.Tk):
             inner.pack(anchor="e")
             dot(inner, PALETTE[(column - 1) % len(PALETTE)], "soft2").pack(side="left", padx=(0, 6))
             label(inner, store, "bold", bg="soft2").pack(side="left")
+            if store in self.estimate_stores:
+                label(cell, boq_pricing.ESTIMATE_LABEL, "small", "muted", "soft2",
+                      anchor="e").pack(fill="x")
 
         shown = lines if self.show_all_pairs else lines[:5]
         for row_index, line in enumerate(shown, start=1):
@@ -1009,6 +1039,9 @@ class App(tk.Tk):
                             and line["best"]["label"] == store["store"])
                     label(cell, baht(store["price"]), "bold" if wins else "base",
                           "teal" if wins else "text", anchor="e").pack(fill="x")
+                    if store.get("estimate"):
+                        label(cell, boq_pricing.ESTIMATE_LABEL, "small", "muted",
+                              anchor="e").pack(fill="x")
                 else:
                     label(cell, "—", "base", "none", anchor="e").pack(fill="x")
                     label(cell, store["status"] or "ไม่มีข้อมูล", "small", "muted",
@@ -1020,7 +1053,8 @@ class App(tk.Tk):
             Btn(footer, "แสดงน้อยลง" if self.show_all_pairs else f"ดูทั้ง {len(lines)} รายการ",
                 self.toggle_pairs, "outline", font=FONT["base"], padx=14, pady=4).pack(
                 side="left", padx=(0, 16))
-        para(footer, "ตัวเลขสีเขียวคือร้านที่ถูกที่สุดในรายการนั้น · \"—\" คือร้านนั้นไม่มีราคา",
+        para(footer, "ตัวเลขสีเขียวคือร้านที่ถูกที่สุดในรายการนั้น · \"—\" คือร้านนั้นไม่มีราคา"
+                     " · \"ราคาประมาณ\" มาจากไฟล์ Excel เดิม ยังไม่ได้ตรวจสอบกับร้าน",
              "small").pack(side="left", fill="x", expand=True)
 
     def toggle_pairs(self):

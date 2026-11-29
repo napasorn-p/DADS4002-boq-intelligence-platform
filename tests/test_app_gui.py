@@ -10,7 +10,7 @@ class AppGuiImportTest(unittest.TestCase):
         import app_gui
         for name in ("show_tab", "new_batch", "import_csv", "add_product", "save_quantity",
                      "delete_line", "undo_delete", "delete_batch", "toggle_confirm",
-                     "render_insight"):
+                     "render_insight", "search", "show_more_hits", "store_title"):
             self.assertTrue(callable(getattr(app_gui.App, name)), name)
 
     def test_formatting(self):
