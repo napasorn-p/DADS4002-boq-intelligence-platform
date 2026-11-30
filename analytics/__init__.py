@@ -50,7 +50,7 @@ REPORTS = [
     {"title": "1. เปรียบเทียบราคาขายกับราคากลาง สนค.", "run": store_vs_tpso.run,
      "filters": store_vs_tpso.filters, "chart": store_vs_tpso.chart, "table": False,
      "view": "section", "section": "benchmark"},
-    {"title": "2. เปรียบเทียบความครอบคลุมของวัสดุแต่ละร้าน", "run": store_coverage.run,
+    {"title": "2. ความครอบคลุมของแหล่งราคาต่อรายการที่ลูกค้าต้องการ", "run": store_coverage.run,
      "filters": store_coverage.filters, "chart": store_coverage.chart, "table": False,
      "view": "coverage"},
 ]

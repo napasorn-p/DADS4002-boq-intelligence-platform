@@ -1,12 +1,13 @@
-"""Insight 2 screen in the Insight tab: material coverage of each store.
+"""Insight 2 screen in the Insight tab: how much of the customer's BOQ each price
+source (5 stores + สนค.) can price.
 
 Drawn by app_gui for the report registered with "view": "coverage". Only the window
 is here; every number comes from analytics/store_coverage.py (dataset()), so the KPI
 cards, the chart, the matrix and the insight always use the same filter context.
 
-Layout, top to bottom: title + export buttons, filters (category, material group,
-store, search, reset), 3 KPI cards, two tabs (per store / per material), the chart or
-the matrix, the insight, the legend and a short note.
+Layout, top to bottom: title + export buttons, filters (project, price source, search,
+reset), 3 KPI cards, two tabs (per source / per BOQ line), the chart or the matrix,
+the insight, the legend and a short note.
 """
 
 import csv
@@ -22,7 +23,7 @@ from logger import get_logger
 
 log = get_logger("coverage_view")
 
-TABS = (("stores", "ภาพรวมรายร้าน"), ("materials", "รายละเอียดรายวัสดุ"))
+TABS = (("stores", "ภาพรวมรายแหล่ง"), ("materials", "รายละเอียดรายรายการ"))
 SEARCH_DELAY_MS = 300
 MATRIX_MAX_HEIGHT = 440  # px; longer matrices scroll inside
 
@@ -55,12 +56,13 @@ class CoverageView:
         self.app, self.report = app, report
         # remembered while the program runs, so leaving the tab keeps the filters
         self.state = app.coverage_state
-        self.state.setdefault("filters", {"category": ALL, "material": ALL, "store": ALL,
-                                          "search": ""})
+        self.state.setdefault("filters", {"project": ALL, "store": ALL, "search": ""})
+        if set(self.state["filters"]) != {"project", "store", "search"}:  # older layout
+            self.state["filters"] = {"project": ALL, "store": ALL, "search": ""}
         self.state.setdefault("tab", "stores")
         self.state.setdefault("show", next(iter(sc.SHOW)))
         self.state.setdefault("sort", next(iter(sc.SORT)))
-        self.state.setdefault("cache", {})
+
         self.tooltip = Tooltip(app)
         self.figure = None
         self._search_job = None
@@ -85,12 +87,14 @@ class CoverageView:
         row = tk.Frame(box, bg=C["card"])
         row.pack(fill="x", pady=(14, 0))
         f = self.state["filters"]
+        projects = sc.project_options()  # read again each time: new BOQs appear
+        if f["project"] not in projects:
+            f["project"] = ALL
         self.vars = {key: tk.StringVar(self.app, value=f[key])
-                     for key in ("category", "material", "store", "search")}
+                     for key in ("project", "store", "search")}
         self.combos = {}
-        specs = (("category", "หมวดวัสดุ", sc.category_options(f["material"])),
-                 ("material", "กลุ่มวัสดุ", sc.material_options(f["category"])),
-                 ("store", "ร้านค้า", [ALL] + sc.stores()))
+        specs = (("project", "โครงการ", projects),
+                 ("store", "แหล่งราคา", [ALL] + sc.sources()))
         for column, (key, text, options) in enumerate(specs):
             cell = tk.Frame(row, bg=C["card"])
             cell.grid(row=0, column=column, sticky="ew", padx=(0, 12))
@@ -101,8 +105,8 @@ class CoverageView:
             combo.bind("<<ComboboxSelected>>", lambda _e, k=key: self._on_filter(k))
             self.combos[key] = combo
         cell = tk.Frame(row, bg=C["card"])
-        cell.grid(row=0, column=3, sticky="ew", padx=(0, 12))
-        label(cell, "ค้นหาชื่อวัสดุ", "small", "muted").pack(anchor="w")
+        cell.grid(row=0, column=2, sticky="ew", padx=(0, 12))
+        label(cell, "ค้นหาชื่อรายการ", "small", "muted").pack(anchor="w")
         entry = tk.Entry(cell, textvariable=self.vars["search"], font=FONT["base"],
                          relief="flat", highlightthickness=1, highlightbackground=C["input"],
                          highlightcolor=C["navy"], fg=C["text"], bg=C["card"],
@@ -110,10 +114,10 @@ class CoverageView:
         entry.pack(fill="x", pady=(2, 0), ipady=3)
         self.vars["search"].trace_add("write", lambda *_: self._schedule_search())
         reset = tk.Frame(row, bg=C["card"])
-        reset.grid(row=0, column=4, sticky="sw")
+        reset.grid(row=0, column=3, sticky="sw")
         Btn(reset, "ล้างตัวกรอง", self.reset_filters, "outline", font=FONT["base"],
             padx=10, pady=3).pack(anchor="s")
-        for column, weight in enumerate((3, 2, 2, 3, 0)):
+        for column, weight in enumerate((3, 2, 3, 0)):
             row.columnconfigure(column, weight=weight)
 
         # KPI cards
@@ -123,9 +127,9 @@ class CoverageView:
                                   weight="bold")
         self.kpi_labels = {}
         for column, (key, title, unit) in enumerate((
-                ("materials", "วัสดุทั้งหมด", "รายการ"),
-                ("complete", "ร้านที่มีข้อมูลราคาครบ", "ร้าน"),
-                ("unpriced", "ไม่พบราคาจากร้านใดเลย", "รายการ"))):
+                ("materials", "รายการที่ลูกค้าต้องการ", "รายการ"),
+                ("complete", "แหล่งที่พบราคาครบทุกรายการ", "แหล่ง"),
+                ("unpriced", "ไม่พบราคาจากแหล่งใดเลย", "รายการ"))):
             tile = tk.Frame(kpis, bg=C["soft"], padx=16, pady=10, highlightthickness=1,
                             highlightbackground=C["line"])
             tile.grid(row=0, column=column, sticky="nsew", padx=(0 if column == 0 else 10, 0))
@@ -165,15 +169,7 @@ class CoverageView:
     def _filters(self):
         return {key: var.get() for key, var in self.vars.items()}
 
-    def _on_filter(self, key):
-        """Category and material group narrow each other's choices."""
-        if key in ("category", "material"):
-            other = "material" if key == "category" else "category"
-            options = (sc.material_options(self.vars["category"].get()) if other == "material"
-                       else sc.category_options(self.vars["material"].get()))
-            self.combos[other].configure(values=options)
-            if self.vars[other].get() not in options:
-                self.vars[other].set(ALL)
+    def _on_filter(self, _key):
         self.refresh()
 
     def _schedule_search(self):
@@ -182,10 +178,8 @@ class CoverageView:
         self._search_job = self.app.after(SEARCH_DELAY_MS, self.refresh)
 
     def reset_filters(self):
-        for key in ("category", "material", "store"):
+        for key in ("project", "store"):
             self.vars[key].set(ALL)
-        self.combos["category"].configure(values=sc.category_options())
-        self.combos["material"].configure(values=sc.material_options())
         self.vars["search"].set("")  # schedules a refresh; refresh now as well
         self.refresh()
 
@@ -195,14 +189,11 @@ class CoverageView:
         self._search_job = None
         filters = self._filters()
         self.state["filters"] = filters
-        key = tuple(sorted(filters.items()))
-        data = self.state["cache"].get(key)
-        if data is None:
-            data = self.app.run(lambda: sc.dataset(**filters))
-            if not isinstance(data, dict):
-                return
-            self.state["cache"] = {key: data}  # keep only the latest context
-            log.info("coverage filters %s: %s", filters, data["kpi"])
+        # no cache: the BOQ lines change while the program runs
+        data = self.app.run(lambda: sc.dataset(**filters))
+        if not isinstance(data, dict):
+            return
+        log.info("coverage filters %s: %s", filters, data["kpi"])
         self.data = data
         kpi = data["kpi"]
         self.kpi_labels["materials"].configure(text=str(kpi["materials"]))
@@ -254,7 +245,7 @@ class CoverageView:
                 self.tooltip.show(gui.x_root, gui.y_root,
                                   f"{info['store']}\n{info['status']}: {info['count']} จาก "
                                   f"{info['total']} รายการ ({info['pct']:.0f}%)\n"
-                                  "คลิกเพื่อดูรายละเอียดรายวัสดุของร้านนี้")
+                                  "คลิกเพื่อดูรายละเอียดรายรายการของแหล่งนี้")
             else:
                 self.tooltip.hide()
 
@@ -294,7 +285,7 @@ class CoverageView:
     # ---------- export ----------
 
     def _ask_path(self, title, extension, kind):
-        name = "ภาพรวมรายร้าน" if self.state["tab"] == "stores" else "รายละเอียดรายวัสดุ"
+        name = "ภาพรวมรายแหล่ง" if self.state["tab"] == "stores" else "รายละเอียดรายรายการ"
         return filedialog.asksaveasfilename(
             parent=self.app, title=title, defaultextension=extension,
             initialfile=f"{self.report.get('title', 'coverage')} - {name}{extension}",
@@ -332,7 +323,7 @@ class CoverageView:
                 figure.tight_layout()
             else:
                 sc.draw_matrix(figure, self.data, self.matrix_rows(),
-                               f"{title} · รายละเอียดรายวัสดุ")
+                               f"{title} · รายละเอียดรายรายการ")
             figure.savefig(path, dpi=200, facecolor="white")
             log.info("coverage PNG (%s) -> %s", self.state["tab"], path)
 
@@ -341,7 +332,7 @@ class CoverageView:
 
 
 class MatrixGrid(tk.Frame):
-    """Material x store matrix drawn on canvases: fixed header and summary row, the body
+    """BOQ line x price source matrix drawn on canvases: fixed header and summary row, the body
     scrolls; each cell has its own colour plus a symbol (never colour alone)."""
 
     PAD = 8
@@ -371,7 +362,7 @@ class MatrixGrid(tk.Frame):
         self.body.bind("<MouseWheel>", self._on_wheel)
         if not rows:
             self.body.configure(height=60)
-            self.body.create_text(12, 30, text="ไม่มีวัสดุตามตัวกรอง/ตัวเลือกที่แสดง",
+            self.body.create_text(12, 30, text="ไม่มีรายการตามตัวกรอง/ตัวเลือกที่แสดง",
                                   anchor="w", font=FONT["base"], fill=C["muted"])
 
     def _xview(self, *args):
@@ -390,7 +381,7 @@ class MatrixGrid(tk.Frame):
         store_w, found_w, pct_w = 92, 70, 70
         fixed = sum(w for _, w in self.FIXED) + store_w * len(self.shops) + found_w + pct_w
         name_w = max(240, width - fixed)
-        return ([("#", "ลำดับ", 40), ("name", "ชื่อวัสดุ", name_w), ("unit", "หน่วย", 64)]
+        return ([("#", "ลำดับ", 40), ("name", "รายการ", name_w), ("unit", "หน่วย", 64)]
                 + [(f"s:{shop}", shop, store_w) for shop in self.shops]
                 + [("found", "พบราคา", found_w), ("pct", "ครอบคลุม", pct_w)])
 
@@ -421,7 +412,7 @@ class MatrixGrid(tk.Frame):
         name_w = self.columns[1][2] - 2 * self.PAD
         self.row_tops, y = [], 0
         for number, m in enumerate(self.rows, start=1):
-            lines = wrap_text(m["item_name"], name_font, name_w)
+            lines = wrap_text(sc.line_name(self.data, m), name_font, name_w)
             height = max(self.ROW, 18 * (lines.count("\n") + 1) + 12)
             self.row_tops.append((y, y + height, m))
             if number % 2 == 0:
@@ -488,19 +479,19 @@ class MatrixGrid(tk.Frame):
             return
         if key.startswith("s:"):
             cell = m["cells"][key[2:]]
-            lines = [m["item_name"], f"ร้าน: {key[2:]}",
+            lines = [sc.line_name(self.data, m), f"แหล่งราคา: {key[2:]}",
                      f"สถานะ: {sc.STATUS[cell['status']][0]}"]
             if cell.get("price") is not None:
                 lines.append(f"ราคา: {cell['price']:,.2f} บาท / {m['unit']}")
-            if cell.get("price_basis"):
-                lines.append(f"ที่มาของราคา: {cell['price_basis']}")
-            if cell.get("retrieved_date"):
-                lines.append(f"วันที่เก็บราคา: {cell['retrieved_date']:%d/%m/%Y}")
+            if cell.get("converted"):
+                lines.append(f"แปลงหน่วย: {cell['converted']}")
+            if cell.get("reason") and cell.get("price") is None:
+                lines.append(cell["reason"])
             if cell.get("note"):
                 lines.append(f"หมายเหตุ: {cell['note']}")
-            if cell.get("availability") is None:
-                lines.append("ไม่มีข้อมูลของร้านนี้ในฐานข้อมูล")
         else:
-            lines = [m["item_name"], f"หมวด: {m['category']}", f"หน่วย: {m['unit']}",
-                     f"พบราคา {m['priced']} จาก {len(self.shops)} ร้าน"]
+            lines = [sc.line_name(self.data, m), f"หน่วย: {m['unit']}",
+                     f"จำนวน: {m['quantity']}" if m.get("quantity") is not None else "",
+                     f"พบราคา {m['priced']} จาก {len(self.shops)} แหล่ง"]
+            lines = [line for line in lines if line]
         self.tooltip.show(event.x_root, event.y_root, "\n".join(lines))
