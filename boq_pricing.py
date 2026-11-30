@@ -18,9 +18,11 @@ shown next to the price. A price that cannot be converted is not compared.
 Prices whose price_basis is 'estimate' (not checked against the store) are used like
 other prices but flagged, so the window can label them "ราคาประมาณ".
 
-Lines without any store price can be matched by name (similar_store_items): the
-window suggests store products with a similar name and the same unit, and links one
-only after the user confirms it.
+Uploaded lines are linked automatically only when the match is sure (match_product:
+every keyword and size of the name in the product name, unit convertible, one material
+left; store before TPSO). Other lines without any store price can be matched by name
+(similar_store_items): the window suggests store products with a similar name, and
+links one only after the user confirms it.
 
 Search (find_products) ignores Thai tone marks and spaces, and also finds names that
 use a word with the same meaning (SYNONYMS), e.g. "ท่อ PVC" also finds "ท่อ พีวีซี".
@@ -382,6 +384,76 @@ def similar_store_items(name, unit, note=None, limit=3, min_score=SIMILAR_MIN_SC
                 "estimate_only": all(r["price_basis"] == ESTIMATE_BASIS for r in item_rows)})
     found.sort(key=lambda f: (-f["score"], not f["same_unit"], f["min_price"]))
     return found[:max(int(limit), 0)]
+
+
+# ---------- automatic matching when a file is uploaded ----------
+
+# BOQ wording -> the words used in price names (applied before keywords are taken)
+BOQ_TERMS = (
+    (re.compile(r"^\s*(?:งาน|ค่า)(?=\S)"), ""),                  # "งานทรายหยาบ" -> "ทรายหยาบ"
+    (re.compile(r"\bRB\s*(?=\d)", re.I), "เหล็กเส้นกลม SR "),     # RB 6 = round bar SR24
+    (re.compile(r"\bDB\s*(?=\d)", re.I), "เหล็กข้ออ้อย "),       # DB 12 = deformed bar
+    (re.compile(r"เหล็กเสริม"), " "),                              # "reinforcing" says nothing more
+    (re.compile(r"(?:ตง|แป|อกไก่|จันทัน)?\s*เหล็ก\s*(?:รูปตัว\s*)?C\b", re.I), "เหล็กตัวซี "),
+)
+# words that only describe sizes or units; the numbers next to them are checked instead
+MATCH_STOPWORDS = {"มม", "ซม", "ม", "เมตร", "กก", "นิ้ว", "หนา", "ยาว", "ขนาด", "สำหรับ", "ชนิด",
+                   "x", "mm", "cm", "kg", "ksc", "ศก", "ตรม", "ลบม", "เบอร์"}
+_WORD = re.compile(r"[A-Za-z]+|[\u0E00-\u0E7F]+")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+
+def _numbers(text):
+    return {Decimal(n).normalize() for n in _NUMBER.findall(str(text or "").replace(",", ""))}
+
+
+def match_keywords(name):
+    """(keywords, sizes) of a BOQ line name, after BOQ_TERMS."""
+    text = str(name or "")
+    sizes = _numbers(text)
+    for pattern, replacement in BOQ_TERMS:
+        text = pattern.sub(replacement, text)
+    stop = {normalize(w) for w in MATCH_STOPWORDS}
+    words = [normalize(w) for w in _WORD.findall(text)]
+    return [w for w in words if len(w) >= 2 and w not in stop], sizes
+
+
+def match_product(name, unit, note=None):
+    """The price product to link an uploaded line to, or None when not sure.
+
+    Sure means: every keyword of the name (or a word with the same meaning, SYNONYMS)
+    is in the product name, every number of the name (sizes such as 6 มม., 150x75) is
+    a number in the product name, the product's unit converts to the line's unit, and
+    only one material is left. Store products come first (the line is then compared
+    across all stores); TPSO is used only when no store sells it. Returns
+    {"product_id", "source", "name", "unit", "converted"} or None.
+    """
+    keywords, sizes = match_keywords(name)
+    if not keywords:
+        return None
+    variants = [[form for form, _ in expand_query(word)] for word in keywords]
+    text = " ".join(part for part in (name, note) if part)
+    found = {"RETAIL": {}, "TPSO": {}}
+    for row in _catalogue():
+        product = row["search_name"]
+        if not all(any(form in product for form in forms) for forms in variants):
+            continue
+        if not sizes <= _numbers(row["product_name"]):
+            continue
+        conversion = convert_unit(unit, row["unit"], text, row["product_name"])
+        if conversion is None:
+            continue
+        key = row["item_id"] if row["source"] == "RETAIL" else row["id"]
+        found[row["source"]].setdefault(key, []).append((row, conversion))
+    for source in ("RETAIL", "TPSO"):
+        if len(found[source]) == 1:  # one material only, otherwise the user chooses
+            rows = next(iter(found[source].values()))
+            row, conversion = min(rows, key=lambda rc: (rc[0]["price"], rc[0]["id"]))
+            return {"product_id": row["id"], "source": source, "name": row["product_name"],
+                    "unit": row["unit"], "converted": conversion[1]}
+        if found[source]:
+            return None  # several materials fit: ambiguous, do not guess
+    return None
 
 
 # ---------- pricing ----------

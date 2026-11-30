@@ -648,7 +648,11 @@ class App(tk.Tk):
         if not isinstance(result, tuple):
             return
         batch_id, saved, errors = result
-        message = f"บันทึก {saved} รายการ เป็นโครงการใหม่"
+        lines = self.run(lambda: boq_store.list_lines(batch_id)) or []
+        linked = sum(1 for line in lines if line["product_id"] is not None)
+        message = f"บันทึก {saved} รายการ เป็นโครงการใหม่ · พบราคา {linked} รายการ"
+        if linked < saved:
+            message += f" · อีก {saved - linked} รายการคลิกเพื่อเลือกสินค้าที่ใกล้เคียง"
         if errors:
             shown = "\n".join(f"แถว {row}: {text}" for row, text in errors[:15])
             more = f"\n... และอีก {len(errors) - 15} แถว" if len(errors) > 15 else ""
