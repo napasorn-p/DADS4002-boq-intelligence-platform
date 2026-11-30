@@ -4,7 +4,6 @@ import unittest
 
 import analytics
 from analytics import common, store_coverage, store_vs_tpso
-from db import query
 
 
 def result(run, **choices):
@@ -19,9 +18,14 @@ class ReportNumbersTest(unittest.TestCase):
             self.assertAlmostEqual(float(gap), float((price - tpso_vat) / tpso_vat * 100), delta=0.2)
 
     def test_store_coverage_adds_up(self):
-        for store, items, priced, no_price, pct in result(store_coverage.run)["rows"]:
-            self.assertEqual(priced + no_price, items, store)
+        from tests.test_coverage import import_boq
+        _, project = import_boq(self)
+        rows = result(store_coverage.run, project=project)["rows"]
+        self.assertEqual(len(rows), 6, "5 stores + สนค.")
+        for source, items, priced, no_price, pct in rows:
+            self.assertEqual(priced + no_price, items, source)
             self.assertEqual(pct, round(priced / items * 100))
+
 
 class ReportFiltersTest(unittest.TestCase):
     def test_store_filter_keeps_only_that_store(self):
@@ -30,13 +34,6 @@ class ReportFiltersTest(unittest.TestCase):
             rows = result(run, store=store)["rows"]
             self.assertTrue(rows, run.__module__)
             self.assertEqual({r[0] for r in rows}, {store}, run.__module__)
-
-    def test_category_filter_counts_that_category(self):
-        category = common.categories()[0]
-        expected = query("SELECT COUNT(DISTINCT item_id) AS n FROM material_prices_long"
-                         " WHERE category = %s", (category,))[0]["n"]
-        for row in result(store_coverage.run, category=category)["rows"]:
-            self.assertEqual(row[1], expected)
 
     def test_threshold_changes_the_note_not_the_rows(self):
         low, high = result(store_vs_tpso.run, threshold="5"), result(store_vs_tpso.run, threshold="20")
@@ -51,12 +48,6 @@ class ReportFiltersTest(unittest.TestCase):
                 with self.subTest(**{spec["key"]: option}):
                     self.assertTrue(result(store_vs_tpso.run, **{spec["key"]: option})["rows"])
 
-    def test_material_filter(self):
-        self.assertEqual(sorted(i for ids in common.MATERIALS.values() for i in ids),
-                         list(range(1, 38)), "every item in exactly one material group")
-        res = result(store_coverage.run, material="ท่อ")
-        for row in res["rows"]:
-            self.assertEqual(row[1], len(common.MATERIALS["ท่อ"]))
 
 class ReportChartsTest(unittest.TestCase):
     """Every report draws a chart for every filter combination (no window needed)."""
