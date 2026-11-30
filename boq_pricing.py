@@ -388,7 +388,8 @@ def similar_store_items(name, unit, note=None, limit=3, min_score=SIMILAR_MIN_SC
 _trigram_cache = {}
 
 
-def similar_products(name, unit, note=None, limit_each=3, min_score=SIMILAR_MIN_SCORE):
+def similar_products(name, unit, note=None, limit_each=3, min_score=SIMILAR_MIN_SCORE,
+                     sources=("RETAIL", "TPSO")):
     """Products whose product_name (master_product, stores and TPSO) looks like a BOQ
     line, for the user to confirm. Nothing is linked here.
 
@@ -437,7 +438,7 @@ def similar_products(name, unit, note=None, limit_each=3, min_score=SIMILAR_MIN_
             "store_count": len({r["store_name"] for r in rows}) if source == "RETAIL" else 0,
             "estimate_only": all(r["price_basis"] == ESTIMATE_BASIS for r in rows)})
     picked = []
-    for source in ("RETAIL", "TPSO"):
+    for source in sources:
         found[source].sort(key=lambda f: (-f["score"], -f["sizes"], f["line_price"] is None,
                                           not f["same_unit"], f["price"]))
         picked += found[source][:max(int(limit_each), 0)]
@@ -489,7 +490,7 @@ def match_keywords(name):
     return [w for w in words if len(w) >= 2 and w not in stop], sizes
 
 
-def match_product(name, unit, note=None):
+def match_product(name, unit, note=None, sources=("RETAIL", "TPSO")):
     """The price product to link an uploaded line to, or None when not sure.
 
     Sure means: every keyword of the name (or a word with the same meaning, SYNONYMS)
@@ -515,7 +516,7 @@ def match_product(name, unit, note=None):
         if conversion is None:
             continue
         found[row["source"]].setdefault(row["product_id"], []).append((row, conversion))
-    for source in ("RETAIL", "TPSO"):
+    for source in sources:
         if len(found[source]) == 1:  # one material only, otherwise the user chooses
             rows = next(iter(found[source].values()))
             row, conversion = min(rows, key=lambda rc: (rc[0]["price"], rc[0]["store_name"]))
@@ -532,7 +533,7 @@ def priced_lines(batch_id, store_names=None):
     """All lines of a batch with per-store prices, the chosen price and the line total."""
     lines = query(
         "SELECT l.line_id, l.line_no, l.item_name, l.unit, l.quantity, l.unit_price, l.note,"
-        " l.product_id, p.source, p.item_id, p.commodity_code, p.category,"
+        " l.product_id, l.link_method, p.source, p.item_id, p.commodity_code, p.category,"
         " p.unit AS product_unit"
         " FROM user_input_line l LEFT JOIN master_product p ON p.product_id = l.product_id"
         " WHERE l.batch_id = %s ORDER BY l.line_no", (batch_id,))
@@ -617,6 +618,7 @@ def price_line(line, retail_rows, tpso_row, store_names):
         "line_id": line["line_id"], "line_no": line["line_no"], "item_name": line["item_name"],
         "unit": unit, "quantity": quantity, "unit_price": line["unit_price"],
         "note": line["note"], "product_id": line["product_id"], "source": line["source"],
+        "link_method": line.get("link_method"),
         "item_id": line["item_id"], "category": line["category"] or NO_CATEGORY,
         "stores": per_store, "store_count_priced": len(comparable), "tpso": tpso, "best": best,
         "total": (best["price"] * quantity).quantize(CENT) if best else None,

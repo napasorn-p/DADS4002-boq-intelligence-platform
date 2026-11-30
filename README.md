@@ -151,7 +151,7 @@ boq_pricing.py        ราคาถูกสุดต่อรายการ 
 main.py               module หลัก: เริ่มโปรแกรมที่นี่ (log → ตรวจฐานข้อมูล → รายงาน → เปิดหน้าต่าง)
 app_gui.py            หน้าต่างโปรแกรม (Tkinter): กรอกข้อมูล / ผลวิเคราะห์ / Insight
 coverage_view.py      หน้าจอ Insight ข้อ 2 (การ์ด KPI, กราฟรายแหล่งราคา, ตารางรายการ BOQ x แหล่ง)
-insight_sections.py   หน้าจอ Insight ข้อ 1 (การ์ด KPI, กราฟ, ตารางรายละเอียด)
+insight_sections.py   หน้าจอ Insight ข้อ 1 และ 3 (การ์ด KPI, กราฟ, ตารางรายละเอียด)
 db.py                 get_connection(), query(), execute(), table_counts() ต่อ MySQL ตาม .env
 logger.py             get_logger() เขียน log ไปที่ logs/app.log
 import_data.py        เพิ่มราคา สนค. รายเดือนจากไฟล์ JSON
@@ -192,7 +192,7 @@ Prices use a star schema: `master_product` is the product **dimension**, `materi
 - `material_prices_long`: one row per store price (material × store), key (`product_id`, `store_name`), `product_id` → `master_product`
 - `tpso_price`: one row per TPSO monthly price, key (`product_id`, `type`, `curYear`, `curMonth`), `product_id` → `master_product` (a new month of the same name adds a row here, not a new product)
 - `user_input_batch`: one row per BOQ input session (manual or CSV); status draft / validated / has_error / confirmed
-- `user_input_line`: one row per BOQ line in a batch (`line_no`, `item_name`, `unit`, `quantity`, `unit_price`, `note`, optional `product_id` → `master_product`); deleted with its batch
+- `user_input_line`: one row per BOQ line in a batch (`line_no`, `item_name`, `unit`, `quantity`, `unit_price`, `note`, optional `product_id` → `master_product`, `link_method` = how it was linked: `auto` name match on upload / `code` commodity code in the file / `search` picked from the search box / `suggestion` a similar product the user confirmed / `manual`; NULL = no product or linked before 2026-11-30); deleted with its batch
 
 Each team member runs MySQL 8 on their own computer. Git carries the structure (`schema.sql`) and the team's shared data (`db/boq_intelligence_dump.sql`).
 
@@ -265,8 +265,9 @@ Rules:
 |---|---|---|---|---|---|
 | 1 | เปรียบเทียบราคาขายกับราคากลาง สนค. | `analytics/store_vs_tpso.py` (ข้อมูล) + `insight_sections.py` (หน้าจอ) | ราคาร้านต่างจากราคากลาง +VAT กี่ % (หน่วยเดียวกัน) คู่ไหนควรตรวจสอบหรือต่อรอง | การ์ด KPI 3 ใบ, แท็บ "ภาพรวมเทียบราคากลาง" (Benchmark Dot Plot: พื้นเขียว = ถูกกว่าราคากลาง, พื้นแดง = เกินเกณฑ์, ชี้ที่จุดเพื่อดูราคา) และแท็บ "รายละเอียดราคา" (ตารางเรียงได้ มีสถานะเกินเกณฑ์) | ร้านค้า, หมวดวัสดุ, เกณฑ์ต่อรอง 5/10/20%, ล้างตัวกรอง |
 | 2 | ความครอบคลุมของแหล่งราคาต่อรายการที่ลูกค้าต้องการ | `analytics/store_coverage.py` (ข้อมูล) + `coverage_view.py` (หน้าจอ) | รายการ BOQ ที่ลูกค้ากรอกหรืออัปโหลด แต่ละแหล่งราคา (5 ร้าน + สนค. นับเท่ากัน) พบราคากี่ % (พบ = มีราคาที่ใช้กับหน่วยของรายการได้ ตามกติกาเดียวกับหน้าเทียบราคา BOQ) | การ์ด KPI 3 ใบ, แท็บ "ภาพรวมรายแหล่ง" (แท่ง 100% ซ้อน: มีราคา / ไม่มีราคา ชี้เพื่อดูรายละเอียด คลิกเพื่อดูรายการของแหล่งนั้น) และแท็บ "รายละเอียดรายรายการ" (ตารางรายการ x แหล่ง ✓ / — ชี้ที่ช่องเพื่อดูราคาต่อหน่วยของรายการ หรือเหตุผลที่ไม่มีราคา) | โครงการ (ค่าเริ่มต้น: ทั้งหมด), แหล่งราคา, ค้นหาชื่อรายการ, ล้างตัวกรอง; แท็บรายรายการเลือกแสดง/เรียงได้ |
+| 3 | ความตรงของการค้นหาชื่อสินค้าจากคำที่ผู้ใช้กรอก | `analytics/search_match.py` (ข้อมูล) + `insight_sections.py` (หน้าจอ) | คำที่ผู้ใช้กรอกในรายการ BOQ ค้นเจอสินค้าใน `master_product.product_name` กี่ % คำไหนไม่พบในชื่อสินค้า (ใช้ปรับ `SYNONYMS` / `BOQ_TERMS` / ข้อมูลสินค้า) และเมื่อผู้ใช้เลือกสินค้าเองจากสินค้าชื่อใกล้เคียง ระบบจัดสินค้านั้นไว้อันดับที่เท่าไร (`link_method = 'suggestion'`) | การ์ด KPI 3 ใบ (ค้นเจอ %, คำที่พบ %, เลือกผลอันดับ 1 %), แท็บ "ภาพรวมความตรงของการค้นหา" (แท่ง 100%: ตรงแน่นอน / ใกล้เคียง / ไม่พบ + แท่งคำที่ไม่พบ 10 อันดับ) และแท็บ "รายละเอียดรายรายการ" (ระดับ คะแนนชื่อ สินค้าที่ใกล้ที่สุด คำที่ไม่พบ วิธีผูก อันดับ) | โครงการ (ค่าเริ่มต้น: ทั้งหมด), แหล่งที่ค้น (ทั้งหมด / ร้านค้า / สนค.), ล้างตัวกรอง |
 
-ข้อควรรู้ตอนนำเสนอ: ข้อ 1 มีคอลัมน์ "รายละเอียดราคาร้าน" บอกยี่ห้อ/สี/ขนาดที่ร้านขายจริง ส่วนต่างบางรายการมาจากสินค้าต่างรุ่น (เช่น กระเบื้องโฮมโปรเป็นสีไอรอนเกรย์) ข้อ 1 เทียบเฉพาะวัสดุที่หน่วยร้านตรงกับหน่วย สนค. (ปูน เหล็ก อิฐมวลเบา ขายต่างหน่วยจึงไม่ได้เทียบ) อิฐมอญไม่ได้เทียบ เพราะ สนค. กับร้านเป็นอิฐคนละชนิด
+ข้อควรรู้ตอนนำเสนอ: ข้อ 1 มีคอลัมน์ "รายละเอียดราคาร้าน" บอกยี่ห้อ/สี/ขนาดที่ร้านขายจริง ส่วนต่างบางรายการมาจากสินค้าต่างรุ่น (เช่น กระเบื้องโฮมโปรเป็นสีไอรอนเกรย์) ข้อ 1 เทียบเฉพาะวัสดุที่หน่วยร้านตรงกับหน่วย สนค. (ปูน เหล็ก อิฐมวลเบา ขายต่างหน่วยจึงไม่ได้เทียบ) อิฐมอญไม่ได้เทียบ เพราะ สนค. กับร้านเป็นอิฐคนละชนิด ข้อ 3 วัดด้วยโค้ดค้นหาจริงของโปรแกรม (`match_product` = ตรงแน่นอน, `similar_products` = ใกล้เคียง) ไม่นับรายการที่เพิ่มจากช่องค้นหา (ชื่อเป็นชื่อสินค้าอยู่แล้ว) ภาษาไทยไม่มีการตัดคำ คำที่ไม่พบจึงเป็นช่วงตัวอักษรไทยที่ติดกันทั้งช่วง (เช่น "ค่าแรงช่างปูกระเบื้อง" นับเป็น 1 คำ)
 
 
 ## การใช้ AI coding (Claude Code) และ version control

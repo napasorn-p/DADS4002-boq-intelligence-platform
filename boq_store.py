@@ -173,7 +173,7 @@ def list_lines(batch_id):
     cheapest store, store_name)."""
     return query(
         "SELECT l.line_id, l.line_no, l.item_name, l.unit, l.quantity, l.unit_price, l.note,"
-        " l.product_id, m.product_name, p.store_name, m.unit AS product_unit,"
+        " l.product_id, l.link_method, m.product_name, p.store_name, m.unit AS product_unit,"
         " p.price AS product_price, p.price_period,"
         " l.quantity * l.unit_price AS line_total,"
         " CASE WHEN m.unit = l.unit THEN l.quantity * p.price END AS product_total"
@@ -182,16 +182,35 @@ def list_lines(batch_id):
         " WHERE l.batch_id = %s ORDER BY l.line_no", (batch_id,))
 
 
-def add_line(batch_id, item_name, unit, quantity, unit_price=None, product_id=None, note=None):
+# How a line got its product (user_input_line.link_method): 'auto' matched by name on
+# upload, 'code' from a commodity code in the file, 'search' picked from the search box,
+# 'suggestion' a similar product the user confirmed, 'manual' any other way.
+# NULL when the line has no product (or was linked before this column existed).
+LINK_METHODS = ("auto", "code", "search", "suggestion", "manual")
+
+
+def _link_method(product_id, link_method):
+    if product_id is None:
+        return None
+    if link_method is None:
+        return "manual"
+    if link_method not in LINK_METHODS:
+        raise ValueError(f"link_method ต้องเป็นหนึ่งใน {', '.join(LINK_METHODS)}")
+    return link_method
+
+
+def add_line(batch_id, item_name, unit, quantity, unit_price=None, product_id=None, note=None,
+             link_method=None):
     _require_editable(batch_id)
     values, errors = clean_line(item_name, unit, quantity, unit_price, note)
     if errors:
         raise ValueError("; ".join(errors))
     _check_product(product_id)
+    method = _link_method(product_id, link_method)
     conn = get_connection()
     try:
         cursor = conn.cursor()
-        line_id = _insert_line(cursor, batch_id, values, product_id)
+        line_id = _insert_line(cursor, batch_id, values, product_id, method)
         _refresh_counts(cursor, batch_id)
         conn.commit()
         log.info("line %s added to batch %s: %r x %s %s", line_id, batch_id,
@@ -204,32 +223,42 @@ def add_line(batch_id, item_name, unit, quantity, unit_price=None, product_id=No
         conn.close()
 
 
-def update_line(line_id, item_name, unit, quantity, unit_price=None, product_id=None, note=None):
+def update_line(line_id, item_name, unit, quantity, unit_price=None, product_id=None, note=None,
+                link_method=None):
+    """Save a line. The link method is kept when the product stays the same (e.g. only
+    the quantity changed); a new product without a method given counts as 'manual'."""
     batch_id = _batch_of_line(line_id)
     _require_editable(batch_id)
     values, errors = clean_line(item_name, unit, quantity, unit_price, note)
     if errors:
         raise ValueError("; ".join(errors))
     _check_product(product_id)
+    if link_method is not None:
+        _link_method(product_id, link_method)  # check the value
+    # link_method is assigned before product_id, so it still sees the old product
     _execute(
         "UPDATE user_input_line SET item_name = %s, unit = %s, quantity = %s, unit_price = %s,"
+        " link_method = CASE WHEN %s IS NULL THEN NULL WHEN %s IS NOT NULL THEN %s"
+        "  WHEN product_id <=> %s THEN link_method ELSE 'manual' END,"
         " product_id = %s, note = %s WHERE line_id = %s",
         (values["item_name"], values["unit"], values["quantity"], values["unit_price"],
+         product_id, link_method, link_method, product_id,
          product_id, values["note"], line_id))
     log.info("line %s updated: %r x %s %s", line_id, values["item_name"], values["quantity"],
              values["unit"])
 
 
-def link_product(line_id, product_id):
+def link_product(line_id, product_id, link_method=None):
     """Link a line to a price product (e.g. a store product the user picked as similar).
 
-    Only product_id changes; the line's own name, unit and quantity stay as typed.
+    Only product_id (and how it was linked, link_method) changes; the line's own name,
+    unit and quantity stay as typed. product_id None removes the link.
     """
     batch_id = _batch_of_line(line_id)
     _require_editable(batch_id)
     _check_product(product_id)
-    _execute("UPDATE user_input_line SET product_id = %s WHERE line_id = %s",
-             (product_id, line_id))
+    _execute("UPDATE user_input_line SET product_id = %s, link_method = %s WHERE line_id = %s",
+             (product_id, _link_method(product_id, link_method), line_id))
     log.info("line %s linked to product %s", line_id, product_id)
 
 
@@ -351,7 +380,8 @@ def _parse_records(mapping, records):
         if problems:
             errors.append((number, "; ".join(problems)))
         else:
-            rows.append(dict(values, product_id=product_id))
+            rows.append(dict(values, product_id=product_id,
+                             link_method="code" if product_id is not None else None))
     return rows, errors
 
 
@@ -382,7 +412,8 @@ def import_file(path, created_by, project_name=None):
         batch_id = cursor.lastrowid
         linked = auto_link(rows)
         for values in rows:
-            _insert_line(cursor, batch_id, values, values["product_id"])
+            _insert_line(cursor, batch_id, values, values["product_id"],
+                         values.get("link_method"))
         conn.commit()
         log.info("batch %s imported from %s by %s: %d lines saved (%d linked by name),"
                  " %d rows rejected", batch_id, path.name, created_by, len(rows), linked,
@@ -407,6 +438,7 @@ def auto_link(rows):
                                               values["note"])
             if match:
                 values["product_id"] = match["product_id"]
+                values["link_method"] = "auto"
                 linked += 1
     return linked
 
@@ -478,15 +510,16 @@ def _execute(sql, params):
         conn.close()
 
 
-def _insert_line(cursor, batch_id, values, product_id):
+def _insert_line(cursor, batch_id, values, product_id, link_method=None):
     cursor.execute("SELECT COALESCE(MAX(line_no), 0) + 1 FROM user_input_line WHERE batch_id = %s",
                    (batch_id,))
     line_no = cursor.fetchone()[0]
     cursor.execute(
-        "INSERT INTO user_input_line (batch_id, line_no, product_id, item_name, unit, quantity,"
-        " unit_price, note) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-        (batch_id, line_no, product_id, values["item_name"], values["unit"],
-         values["quantity"], values["unit_price"], values["note"]))
+        "INSERT INTO user_input_line (batch_id, line_no, product_id, link_method, item_name,"
+        " unit, quantity, unit_price, note) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (batch_id, line_no, product_id, link_method if product_id is not None else None,
+         values["item_name"], values["unit"], values["quantity"], values["unit_price"],
+         values["note"]))
     return cursor.lastrowid
 
 

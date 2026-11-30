@@ -1,4 +1,4 @@
-"""Screen of insight 1 in the Insight tab (insight 2 is coverage_view.py).
+"""Screens of insights 1 and 3 in the Insight tab (insight 2 is coverage_view.py).
 
 Drawn by app_gui for reports registered with "view": "section". Same layout as
 the coverage screen: title + export buttons, filters, 3 KPI cards, two tabs (overview / details),
@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
 import analytics
-from analytics import store_vs_tpso
+from analytics import search_match, store_vs_tpso
 from analytics.common import store_color
 from analytics.section_charts import draw_table, format_value
 from app_gui import C, FONT, Btn, card, clear, label, para, wrap_text
@@ -29,7 +29,7 @@ GREEN_BG, RED_BG = "#E7F5EF", "#FDECEC"
 
 def open_section(app, parent, report):
     """Called by app_gui for a report with "view": "section"."""
-    view = {"benchmark": BenchmarkView}[report["section"]]
+    view = {"benchmark": BenchmarkView, "search": SearchView}[report["section"]]
     return view(app, parent, report)
 
 
@@ -513,3 +513,77 @@ class BenchmarkView(SectionView):
 
 
 # ---------- Section 2 ----------
+
+
+# ---------- Section 3 ----------
+
+class SearchView(SectionView):
+    module = search_match
+    tabs = (("overview", "ภาพรวมความตรงของการค้นหา"), ("details", "รายละเอียดรายรายการ"))
+    LEVEL_FILL = {level: (search_match.LEVEL_COLORS[level], search_match.LEVEL_INK[level], True)
+                  for level in search_match.LEVELS}
+
+    def refresh(self):
+        self.state["cache"] = {}  # BOQ lines change while the program runs
+        super().refresh()
+
+    def draw_legend(self, frame):
+        for level in search_match.LEVELS:
+            tk.Label(frame, text="    ", bg=search_match.LEVEL_COLORS[level]).pack(side="left")
+            label(frame, f" {level}", "small", "muted").pack(side="left", padx=(0, 14))
+
+    def draw_overview(self):
+        def text(info):
+            if "word" in info:
+                return (f"คำ \"{info['word']}\" ไม่พบในชื่อสินค้า\n"
+                        f"ใช้ใน {info['count']} รายการ")
+            return f"{info['level']}: {info['count']} จาก {info['total']} รายการ ({info['pct']:.0f}%)"
+        self.embed_chart(text)
+
+    COLUMNS = [{"title": "รายการที่ผู้ใช้กรอก"}, {"title": "ระดับ", "width": 96},
+               {"title": "คะแนนชื่อ %", "width": 84, "align": "e"},
+               {"title": "สินค้าที่ใกล้ที่สุด"}, {"title": "คำที่ไม่พบ", "width": 130},
+               {"title": "วิธีผูก", "width": 150}, {"title": "อันดับ", "width": 110}]
+
+    def _rows(self):
+        columns, rows = search_match.detail_table(self.data)
+        return [[r[0], r[1], r[2], r[3], r[4], r[6], r[7]] for r in rows]
+
+    def draw_details(self):
+        controls = tk.Frame(self.content, bg=C["card"])
+        controls.pack(fill="x", pady=(0, 8))
+        rows = self._rows()
+        label(controls, f"{len(rows)} รายการ · คลิกหัวตารางเพื่อเรียง · ชี้ที่แถวเพื่อดูสินค้าที่ผูกไว้",
+              "small", "muted").pack(side="left")
+        lines = self.data["lines"]
+        self.table(self.content, self.COLUMNS, [r + [l] for r, l in zip(rows, lines)],
+                   sort=(2, False),
+                   style=lambda row, col: self.LEVEL_FILL.get(row[1]) if col == 1 else None,
+                   hover=lambda row: self._hover_row(row[7]))
+
+    @staticmethod
+    def _hover_row(l):
+        parts = [l["item_name"], f"คำที่ใช้ค้น: {', '.join(l['words']) or '-'}"]
+        if l["missing"]:
+            parts.append(f"ไม่พบในชื่อสินค้า: {', '.join(l['missing'])}")
+        if l["best"]:
+            parts.append(f"สินค้าที่ใกล้ที่สุด: {l['best']}")
+        if l["linked"]:
+            parts.append(f"ผูกกับ: {l['linked']}")
+        return "\n".join(parts)
+
+    def overview_csv(self):
+        return search_match.overview_table(self.data)
+
+    def details_csv(self):
+        return search_match.detail_table(self.data)
+
+    def details_picture(self):
+        columns = [c["title"] for c in self.COLUMNS]
+        rows = self._rows()
+        fills = {(r, 1): self.LEVEL_FILL[row[1]][:2] for r, row in enumerate(rows)}
+        return columns, rows, fills
+
+    @staticmethod
+    def picture_widths(columns):
+        return [3.0, 1.1, 0.9, 3.2, 1.6, 1.7, 1.2][:len(columns)]

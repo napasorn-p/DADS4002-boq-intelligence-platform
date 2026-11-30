@@ -787,7 +787,8 @@ class App(tk.Tk):
             return
         name = product["product_name"][:255]
         line_id = self.run(lambda: boq_store.add_line(batch_id, name, product["unit"], 1,
-                                                      product_id=product["product_id"]))
+                                                      product_id=product["product_id"],
+                                                      link_method="search"))
         if line_id is None or line_id is True:
             return
         self.open_line, self.filter = line_id, "all"
@@ -823,7 +824,8 @@ class App(tk.Tk):
             question += "\nรายการนี้ผูกกับสินค้าอื่นอยู่ (เช่นรหัส สนค.) จะเปลี่ยนเป็นสินค้านี้แทน"
         if not messagebox.askyesno("ใช้สินค้านี้เทียบราคา", question, parent=self):
             return
-        self.run(lambda: boq_store.link_product(line["line_id"], item["product_id"]),
+        self.run(lambda: boq_store.link_product(line["line_id"], item["product_id"],
+                                                "suggestion"),
                  lambda _r: (self._toast(f"เทียบ \"{line['item_name']}\" กับ "
                                          f"\"{item['name']}\" แล้ว"), self.load()))
 
@@ -832,7 +834,7 @@ class App(tk.Tk):
             self.removed = {"batch_id": self.batch_id, "item_name": line["item_name"],
                             "unit": line["unit"], "quantity": line["quantity"],
                             "unit_price": line["unit_price"], "product_id": line["product_id"],
-                            "note": line["note"]}
+                            "note": line["note"], "link_method": line.get("link_method")}
             if self.open_line == line["line_id"]:
                 self.open_line = None
             self._toast(f"ลบ \"{line['item_name']}\" ออกแล้ว", undo=True)

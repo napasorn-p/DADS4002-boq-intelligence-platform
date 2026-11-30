@@ -38,13 +38,13 @@ Each team member writes at least one report (one insight each, see the course br
    "filters" and "chart" are optional. Add "table": False to hide the result table
    under the chart (the table can still be saved as CSV). "view": "coverage" gives a
    report its own screen (coverage_view.py) instead of the standard card; "view":
-   "section" with "section": "benchmark" uses insight_sections.py.
+   "section" with "section": "benchmark" / "search" uses insight_sections.py.
 
 The insight and note text may be built from the query result (f-strings), so they stay
 true when the data changes. Do the analysis in SQL; Python only formats and draws.
 """
 
-from analytics import store_coverage, store_vs_tpso
+from analytics import search_match, store_coverage, store_vs_tpso
 
 REPORTS = [
     {"title": "1. เปรียบเทียบราคาขายกับราคากลาง สนค.", "run": store_vs_tpso.run,
@@ -53,6 +53,9 @@ REPORTS = [
     {"title": "2. ความครอบคลุมของแหล่งราคาต่อรายการที่ลูกค้าต้องการ", "run": store_coverage.run,
      "filters": store_coverage.filters, "chart": store_coverage.chart, "table": False,
      "view": "coverage"},
+    {"title": "3. ความตรงของการค้นหาชื่อสินค้าจากคำที่ผู้ใช้กรอก", "run": search_match.run,
+     "filters": search_match.filters, "chart": search_match.chart, "table": False,
+     "view": "section", "section": "search"},
 ]
 
 
