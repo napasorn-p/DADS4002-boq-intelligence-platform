@@ -78,5 +78,5 @@ Star schema for prices: `master_product` is the **dimension** (one row per produ
 
 Workbench: `master_product` → `material_prices_long` and → `tpso_price` are 1:n **identifying** (solid line, `product_id` is part of the key); `user_input_batch` → `user_input_line` and `master_product` → `user_input_line` are 1:n non-identifying (dashed). `user_input_line.batch_id` → `user_input_batch` is ON DELETE CASCADE with unique (`batch_id`, `line_no`).
 
-> `boq_model.mwb` (2026-11-30): open diagram **EER Diagram3** (schema `boq_intelligence`, the five tables above). The file also keeps the older schemas `mydb` / `new_schema_1test` and diagrams "EER Diagram", "EER Diagram1", "EER Diagram2" from earlier layouts; they are not used.
-> `er_diagram.png` is EER Diagram3 (2026-11-30).
+> `boq_model.mwb` (2026-11-30, with `user_input_line.link_method`): open diagram **EER Diagram4** (schema `boq_intelligence`, the five tables above). The file also keeps the older schemas `mydb` / `new_schema_1test` and diagrams "EER Diagram", "EER Diagram1" to "EER Diagram3" from earlier layouts; they are not used.
+> `er_diagram.png` is EER Diagram4 (2026-11-30, with `link_method`).
