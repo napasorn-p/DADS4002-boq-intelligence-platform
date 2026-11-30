@@ -91,18 +91,18 @@ def _to_decimal(value):
 def search_products(text, limit=100):
     """Find priced products whose name contains text (TPSO and retail)."""
     return query(
-        "SELECT id, price_id, source, store_name, product_name, unit, price, price_period"
+        "SELECT product_id, source, store_name, product_name, unit, price, price_period"
         " FROM " + PRICES + " WHERE product_name LIKE %s AND price IS NOT NULL"
-        " ORDER BY source = 'RETAIL' DESC, product_name, price_id LIMIT %s",
+        " ORDER BY source = 'RETAIL' DESC, product_name, store_name LIMIT %s",
         (f"%{text.strip()}%", int(limit)))
 
 
 def product_by_code(commodity_code):
     """TPSO product for a 16-digit commodity code with its latest price, or None.
-    id is the product (master_product.id)."""
+    product_id is the product (master_product.product_id)."""
     rows = query(
-        "SELECT id, product_name, unit, price FROM " + TPSO_PRICES +
-        " WHERE commodity_code = %s ORDER BY price_period DESC, price_id DESC LIMIT 1",
+        "SELECT product_id, product_name, unit, price FROM " + TPSO_PRICES +
+        " WHERE commodity_code = %s ORDER BY price_period DESC, product_id DESC LIMIT 1",
         (commodity_code.strip(),))
     return rows[0] if rows else None
 
@@ -177,8 +177,8 @@ def list_lines(batch_id):
         " p.price AS product_price, p.price_period,"
         " l.quantity * l.unit_price AS line_total,"
         " CASE WHEN m.unit = l.unit THEN l.quantity * p.price END AS product_total"
-        " FROM user_input_line l LEFT JOIN master_product m ON m.id = l.product_id"
-        " LEFT JOIN " + LATEST_PRICES + " ON p.id = l.product_id"
+        " FROM user_input_line l LEFT JOIN master_product m ON m.product_id = l.product_id"
+        " LEFT JOIN " + LATEST_PRICES + " ON p.product_id = l.product_id"
         " WHERE l.batch_id = %s ORDER BY l.line_no", (batch_id,))
 
 
@@ -345,7 +345,7 @@ def _parse_records(mapping, records):
         if code:
             product = product_by_code(code)
             if product:
-                product_id = product["id"]
+                product_id = product["product_id"]
             else:
                 problems.append(f"ไม่พบรหัสสินค้า {code} ในราคา สนค.")
         if problems:
@@ -511,7 +511,7 @@ def _batch_of_line(line_id):
 
 
 def _check_product(product_id):
-    if product_id is not None and not query("SELECT 1 FROM master_product WHERE id = %s",
+    if product_id is not None and not query("SELECT 1 FROM master_product WHERE product_id = %s",
                                             (product_id,)):
         raise ValueError(f"ไม่พบสินค้าหมายเลข {product_id}")
 

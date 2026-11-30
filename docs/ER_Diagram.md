@@ -12,7 +12,7 @@ erDiagram
     MASTER_PRODUCT |o--o{ USER_INPUT_LINE : "linked product (optional)"
 
     MASTER_PRODUCT {
-        int id PK "id of the first price row"
+        int product_id PK "e.g. 20000001"
         enum source "TPSO or RETAIL"
         int item_id "store material"
         char commodity_code
@@ -22,28 +22,26 @@ erDiagram
         decimal quantity
     }
     TPSO_PRICE {
-        int id PK
-        int product_id FK
-        tinyint type
+        int product_id PK, FK
+        tinyint type PK
         varchar typeName
         varchar commodityCode
         varchar commodityNameTH
         varchar unitName
-        tinyint curMonth
-        smallint curYear
+        tinyint curMonth PK
+        smallint curYear PK
         decimal priceCur
         decimal priceVAT
         datetime createdAt
     }
     MATERIAL_PRICES_LONG {
-        int id PK
-        int product_id FK
+        int product_id PK, FK
         int item_id
         varchar category
         varchar item_name
         varchar unit
         decimal quantity
-        varchar store_name
+        varchar store_name PK
         decimal price
         varchar availability
         varchar price_basis
@@ -75,8 +73,8 @@ erDiagram
     }
 ```
 
-Star schema for prices: `master_product` is the **dimension** (one row per product: one per store material, e.g. เสาเข็มไอ I-22 = `20000001`, and one per TPSO `commodityNameTH`). `material_prices_long` (one row per store price) and `tpso_price` (one row per TPSO monthly price) are **fact** tables; each row points to its product with `product_id` (non-identifying, 1 product : N prices). `user_input_line` holds the BOQ lines users enter in the GUI (`app_gui.py`), by hand or from CSV; users may create, edit and delete batches and lines, while the price tables stay read-only for them. `product_id` optionally links a line to a product (non-identifying, may be empty); the program then compares every price of that product.
+Star schema for prices: `master_product` is the **dimension** (one row per product: one per store material, e.g. เสาเข็มไอ I-22 = `20000001`, and one per TPSO `commodityNameTH`). `material_prices_long` (one row per store price) and `tpso_price` (one row per TPSO monthly price) are **fact** tables; each row points to its product with `product_id` (1 product : N prices) and has no id of its own: its key is the product plus the store (`product_id`, `store_name`), or plus the area and month (`product_id`, `type`, `curYear`, `curMonth`). `user_input_line` holds the BOQ lines users enter in the GUI (`app_gui.py`), by hand or from CSV; users may create, edit and delete batches and lines, while the price tables stay read-only for them. `product_id` optionally links a line to a product (non-identifying, may be empty); the program then compares every price of that product.
 
-Workbench: all four relationships are 1:n non-identifying (dashed). `user_input_line.batch_id` → `user_input_batch` is ON DELETE CASCADE with unique (`batch_id`, `line_no`).
+Workbench: `master_product` → `material_prices_long` and → `tpso_price` are 1:n **identifying** (solid line, `product_id` is part of the key); `user_input_batch` → `user_input_line` and `master_product` → `user_input_line` are 1:n non-identifying (dashed). `user_input_line.batch_id` → `user_input_batch` is ON DELETE CASCADE with unique (`batch_id`, `line_no`).
 
 > `er_diagram.png` and `boq_model.mwb` still show the old 1:1 layout: Reverse Engineer `boq_intelligence` in Workbench and re-export.

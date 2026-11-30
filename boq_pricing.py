@@ -55,7 +55,7 @@ def with_vat(price):
 
 def stores():
     """Store names that have retail prices, in the order they were loaded."""
-    rows = query("SELECT store_name FROM material_prices_long GROUP BY store_name ORDER BY MIN(id)")
+    rows = query("SELECT store_name FROM material_prices_long GROUP BY store_name ORDER BY store_name")
     return [row["store_name"] for row in rows]
 
 
@@ -70,7 +70,7 @@ def estimate_stores():
 
 def source_info():
     """What the price data covers, for the status line."""
-    tpso = query("SELECT MAX(price_period) AS period, COUNT(DISTINCT id) AS n FROM " + TPSO_PRICES)[0]
+    tpso = query("SELECT MAX(price_period) AS period, COUNT(DISTINCT product_id) AS n FROM " + TPSO_PRICES)[0]
     retail = query("SELECT COUNT(DISTINCT store_name) AS stores, MAX(retrieved_date) AS retrieved"
                    " FROM material_prices_long")[0]
     return {"tpso_period": tpso["period"], "tpso_count": tpso["n"],
@@ -87,9 +87,9 @@ def search_materials(text, limit=8):
     if not text:
         return [], False
     rows = query(
-        "SELECT id, price_id, source, store_name, item_id, category, product_name, unit, price"
+        "SELECT product_id, source, store_name, item_id, category, product_name, unit, price"
         " FROM " + PRICES + " WHERE product_name LIKE %s AND price IS NOT NULL"
-        " ORDER BY price, price_id LIMIT %s", (f"%{text}%", int(limit) + 1))
+        " ORDER BY price, product_id, store_name LIMIT %s", (f"%{text}%", int(limit) + 1))
     return rows[:limit], len(rows) > limit
 
 
@@ -147,8 +147,9 @@ def _catalogue():
     global _catalogue_rows
     if _catalogue_rows is None:
         rows = query(
-            "SELECT id, price_id, source, store_name, item_id, category, product_name, unit,"
-            " price, price_basis FROM " + PRICES + " WHERE price IS NOT NULL ORDER BY id, price_id")
+            "SELECT product_id, source, store_name, item_id, category, product_name, unit,"
+            " price, price_basis FROM " + PRICES + " WHERE price IS NOT NULL"
+            " ORDER BY product_id, store_name")
         for row in rows:
             row["search_name"] = normalize(row["product_name"])
             row["raw_name"] = row["product_name"].lower()
@@ -189,7 +190,7 @@ def find_products(text, limit=8):
                 used.append(label)
         matched.append((0 if row["source"] == "RETAIL" else 1, 0 if direct else 1,
                         0 if raw in row["raw_name"] else 1, 0 if name.startswith(query_form) else 1,
-                        row["price"], row["price_id"], row))
+                        row["price"], (row["product_id"], row["store_name"]), row))
     matched.sort(key=lambda m: m[:6])
     rows = [m[-1] for m in matched]
     store_count = sum(1 for r in rows if r["source"] == "RETAIL")
@@ -355,14 +356,14 @@ def similar_store_items(name, unit, note=None, limit=3, min_score=SIMILAR_MIN_SC
     # name, so a shared size such as "1/2 นิ้ว" alone does not make a suggestion
     heads = {form[:3] for form, _ in expand_query(_similar_form(name)) if len(form) >= 3}
     rows = query(
-        "SELECT id, price_id, store_name, item_id, product_name, unit, price, price_basis"
-        " FROM " + RETAIL_PRICES + " WHERE price IS NOT NULL ORDER BY price_id")
+        "SELECT product_id, store_name, item_id, product_name, unit, price, price_basis"
+        " FROM " + RETAIL_PRICES + " WHERE price IS NOT NULL ORDER BY product_id, store_name")
     items = {}
     for row in rows:
-        items.setdefault(row["id"], []).append(row)
+        items.setdefault(row["product_id"], []).append(row)
     found = []
     for item_rows in items.values():
-        cheapest = min(item_rows, key=lambda r: (r["price"], r["price_id"]))
+        cheapest = min(item_rows, key=lambda r: (r["price"], r["store_name"]))
         product_form = _similar_form(cheapest["product_name"])
         if heads and not any(head in product_form for head in heads):
             continue
@@ -375,7 +376,7 @@ def similar_store_items(name, unit, note=None, limit=3, min_score=SIMILAR_MIN_SC
                                (Decimal(cheapest["price"]) * conversion[0]).quantize(CENT)),
                 "converted": "" if conversion is None else conversion[1],
                 "assumed": bool(conversion and conversion[2]),
-                "product_id": cheapest["id"], "item_id": cheapest["item_id"],
+                "product_id": cheapest["product_id"], "item_id": cheapest["item_id"],
                 "name": cheapest["product_name"], "unit": cheapest["unit"], "score": score,
                 "store_count": len({r["store_name"] for r in item_rows}),
                 "min_price": cheapest["price"],
@@ -411,20 +412,20 @@ def similar_products(name, unit, note=None, limit_each=3, min_score=SIMILAR_MIN_
     for row in _catalogue():
         if not any(head in row["search_name"] for head in heads):
             continue
-        groups.setdefault((row["source"], row["id"]), []).append(row)  # one per product
+        groups.setdefault((row["source"], row["product_id"]), []).append(row)  # one per product
     found = {"RETAIL": [], "TPSO": []}
     for (source, _), rows in groups.items():
-        cheapest = min(rows, key=lambda r: (r["price"], r["price_id"]))
-        grams = _trigram_cache.get(cheapest["id"])
+        cheapest = min(rows, key=lambda r: (r["price"], r["store_name"]))
+        grams = _trigram_cache.get(cheapest["product_id"])
         if grams is None:
-            grams = _trigram_cache[cheapest["id"]] = _trigrams(cheapest["product_name"])
+            grams = _trigram_cache[cheapest["product_id"]] = _trigrams(cheapest["product_name"])
         score = max(_score(_trigrams(form), grams) for form in forms)
         if score < min_score:
             continue
         price = cheapest["price"] if source == "RETAIL" else with_vat(cheapest["price"])
         conversion = convert_unit(unit, cheapest["unit"], text, cheapest["product_name"])
         found[source].append({
-            "source": source, "product_id": cheapest["id"], "item_id": cheapest["item_id"],
+            "source": source, "product_id": cheapest["product_id"], "item_id": cheapest["item_id"],
             "name": cheapest["product_name"], "unit": cheapest["unit"], "price": price,
             "min_price": price, "score": score,
             "same_unit": unit_key(unit) == unit_key(cheapest["unit"]),
@@ -513,12 +514,12 @@ def match_product(name, unit, note=None):
         conversion = convert_unit(unit, row["unit"], text, row["product_name"])
         if conversion is None:
             continue
-        found[row["source"]].setdefault(row["id"], []).append((row, conversion))
+        found[row["source"]].setdefault(row["product_id"], []).append((row, conversion))
     for source in ("RETAIL", "TPSO"):
         if len(found[source]) == 1:  # one material only, otherwise the user chooses
             rows = next(iter(found[source].values()))
-            row, conversion = min(rows, key=lambda rc: (rc[0]["price"], rc[0]["price_id"]))
-            return {"product_id": row["id"], "source": source, "name": row["product_name"],
+            row, conversion = min(rows, key=lambda rc: (rc[0]["price"], rc[0]["store_name"]))
+            return {"product_id": row["product_id"], "source": source, "name": row["product_name"],
                     "unit": row["unit"], "converted": conversion[1]}
         if found[source]:
             return None  # several materials fit: ambiguous, do not guess
@@ -533,7 +534,7 @@ def priced_lines(batch_id, store_names=None):
         "SELECT l.line_id, l.line_no, l.item_name, l.unit, l.quantity, l.unit_price, l.note,"
         " l.product_id, p.source, p.item_id, p.commodity_code, p.category,"
         " p.unit AS product_unit"
-        " FROM user_input_line l LEFT JOIN master_product p ON p.id = l.product_id"
+        " FROM user_input_line l LEFT JOIN master_product p ON p.product_id = l.product_id"
         " WHERE l.batch_id = %s ORDER BY l.line_no", (batch_id,))
     if store_names is None:
         store_names = stores()
@@ -676,10 +677,10 @@ def _retail_rows(item_ids, codes):
     if not conditions:
         return []
     return query(
-        "SELECT id, price_id, store_name, item_id, commodity_code, product_name, unit, price,"
+        "SELECT product_id, store_name, item_id, commodity_code, product_name, unit, price,"
         " availability, note, price_basis"
         " FROM " + RETAIL_PRICES + " WHERE (" + " OR ".join(conditions) + ")"
-        " ORDER BY price_id", tuple(params))
+        " ORDER BY product_id, store_name", tuple(params))
 
 
 def _tpso_rows(codes):

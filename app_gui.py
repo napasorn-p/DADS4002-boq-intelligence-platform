@@ -717,7 +717,7 @@ class App(tk.Tk):
         if product["source"] == "RETAIL" and product["item_id"]:
             return any(l["source"] == "RETAIL" and l["item_id"] == product["item_id"]
                        for l in self.lines)
-        return any(l["product_id"] == product["id"] for l in self.lines)
+        return any(l["product_id"] == product["product_id"] for l in self.lines)
 
     def store_title(self, store):
         """Store name, marked when all its prices are estimates."""
@@ -787,7 +787,7 @@ class App(tk.Tk):
             return
         name = product["product_name"][:255]
         line_id = self.run(lambda: boq_store.add_line(batch_id, name, product["unit"], 1,
-                                                      product_id=product["id"]))
+                                                      product_id=product["product_id"]))
         if line_id is None or line_id is True:
             return
         self.open_line, self.filter = line_id, "all"

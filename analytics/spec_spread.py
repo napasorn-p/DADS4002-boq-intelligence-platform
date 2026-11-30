@@ -44,7 +44,7 @@ def _grouped():
     return (f"SELECT * FROM (SELECT CASE {case} END AS grp, n, code, unitName, priceCur,"
             " curMonth, curYear FROM (SELECT commodityNameTH AS n, commodityCode AS code,"
             " unitName, priceCur, curMonth, curYear, ROW_NUMBER() OVER (PARTITION BY"
-            " commodityCode ORDER BY curYear DESC, curMonth DESC, createdAt DESC, id DESC)"
+            " commodityCode ORDER BY curYear DESC, curMonth DESC, createdAt DESC, type)"
             " AS pick FROM tpso_price) p WHERE pick = 1 AND priceCur > 0) g"
             " WHERE grp IS NOT NULL")
 

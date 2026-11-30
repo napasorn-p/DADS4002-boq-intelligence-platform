@@ -10,10 +10,11 @@ curYear (Buddhist year), curMonth, priceCur, type (area code, 10 = ส่วน�
 Star schema: master_product is the product dimension, tpso_price the fact table.
 Each valid row becomes one tpso_price row (a copy of the file's fields) whose product_id
 is the TPSO product with the same name (commodityNameTH). A name not seen before becomes
-a new master_product row (id = this record's id, product_name = commodityNameTH,
-commodity_code, unit), so a new month of an existing product adds only a price.
-Rows whose id is already in the database are skipped, so running the same file twice
-is safe. Rows without a usable id, price, month or year are rejected and counted.
+a new master_product row (product_id = this record's id, or the next free number if that
+is taken; product_name = commodityNameTH, commodity_code, unit), so a new month of an
+existing product adds only a price. A price already in the database (same product, area
+and month: tpso_price's key) is skipped, so running the same file twice is safe. Rows
+without a usable id, price, month or year are rejected and counted.
 How the app shows a TPSO price (db.TPSO_PRICES):
   store_name = "สนค. (<typeName>)", price_period = "<curYear>-<MM>" (Buddhist year)
 """
@@ -76,11 +77,11 @@ def clean_row(raw):
 
 def import_file(conn, path):
     cursor = conn.cursor()
-    cursor.execute("SELECT id FROM tpso_price")
-    existing = {r[0] for r in cursor.fetchall()}
-    cursor.execute("SELECT product_name, id FROM master_product WHERE source = 'TPSO'")
+    cursor.execute("SELECT product_id, type, curYear, curMonth FROM tpso_price")
+    existing = set(cursor.fetchall())
+    cursor.execute("SELECT product_name, product_id FROM master_product WHERE source = 'TPSO'")
     products = dict(cursor.fetchall())
-    cursor.execute("SELECT id FROM master_product")
+    cursor.execute("SELECT product_id FROM master_product")
     product_ids = {r[0] for r in cursor.fetchall()}
 
     master_rows, tpso_rows = [], []
@@ -90,29 +91,28 @@ def import_file(conn, path):
         if row is None:
             rejected += 1
             continue
-        if row["id"] in existing:
-            skipped += 1
-            continue
-        existing.add(row["id"])
         product_id = products.get(row["name"])
         if product_id is None:  # a product not seen before
-            if row["id"] in product_ids:
-                rejected += 1  # its id is already used by another product
-                continue
-            product_id = products[row["name"]] = row["id"]
+            product_id = row["id"] if row["id"] not in product_ids else max(product_ids) + 1
+            products[row["name"]] = product_id
             product_ids.add(product_id)
             master_rows.append((product_id, "TPSO", row["code"], row["name"], row["unit"]))
-        tpso_rows.append((row["id"], product_id, row["area"], row["area_name"], row["code"],
+        key = (product_id, row["area"], row["year"], row["month"])
+        if key in existing:
+            skipped += 1
+            continue
+        existing.add(key)
+        tpso_rows.append((product_id, row["area"], row["area_name"], row["code"],
                           row["name"], row["unit"], row["month"], row["year"], row["price"],
                           row["price_vat"], row["created_at"]))
 
     cursor.executemany(
-        "INSERT INTO master_product (id, source, commodity_code, product_name, unit)"
+        "INSERT INTO master_product (product_id, source, commodity_code, product_name, unit)"
         " VALUES (%s, %s, %s, %s, %s)", master_rows)
     cursor.executemany(
-        "INSERT INTO tpso_price (id, product_id, type, typeName, commodityCode, commodityNameTH,"
+        "INSERT INTO tpso_price (product_id, type, typeName, commodityCode, commodityNameTH,"
         " unitName, curMonth, curYear, priceCur, priceVAT, createdAt)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", tpso_rows)
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", tpso_rows)
     cursor.close()
     return len(tpso_rows), skipped, rejected
 

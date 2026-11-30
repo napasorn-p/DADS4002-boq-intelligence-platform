@@ -14,8 +14,8 @@ TEST_USER = "unittest"
 class BoqStoreTest(unittest.TestCase):
     def setUp(self):
         self.created = []
-        self.tpso = query("SELECT id, commodity_code, product_name, unit, price FROM " + TPSO_PRICES +
-                          " WHERE price IS NOT NULL ORDER BY id LIMIT 1")[0]
+        self.tpso = query("SELECT product_id, commodity_code, product_name, unit, price FROM " + TPSO_PRICES +
+                          " WHERE price IS NOT NULL ORDER BY product_id LIMIT 1")[0]
         self.price_rows_before = self._price_table_counts()
 
     def tearDown(self):
@@ -40,7 +40,7 @@ class BoqStoreTest(unittest.TestCase):
     def test_manual_crud(self):
         batch_id = self.new_batch()
         line_id = boq_store.add_line(batch_id, self.tpso["product_name"], self.tpso["unit"], "2",
-                                     "100.50", product_id=self.tpso["id"])
+                                     "100.50", product_id=self.tpso["product_id"])
         boq_store.add_line(batch_id, "รายการที่สอง", "ชิ้น", 3)
         lines = boq_store.list_lines(batch_id)
         self.assertEqual([l["line_no"] for l in lines], [1, 2])
@@ -130,7 +130,7 @@ class BoqStoreTest(unittest.TestCase):
                           batch["error_rows"]), ("csv", "has_error", 5, 3))
         self.assertTrue(batch["file_name"].endswith(".csv"))
         lines = boq_store.list_lines(batch_id)
-        self.assertEqual(lines[0]["product_id"], self.tpso["id"])
+        self.assertEqual(lines[0]["product_id"], self.tpso["product_id"])
         self.assertEqual(lines[1]["quantity"], Decimal("1000.00"))
 
     def test_csv_old_template_headers_and_thai_windows_encoding(self):
@@ -192,7 +192,7 @@ class BoqStoreTest(unittest.TestCase):
         self.assertEqual((batch["input_method"], batch["status"], batch["file_name"]),
                          ("csv", "has_error", "boq.xlsx"))
         lines = boq_store.list_lines(batch_id)
-        self.assertEqual(lines[0]["product_id"], self.tpso["id"])  # leading zeros restored
+        self.assertEqual(lines[0]["product_id"], self.tpso["product_id"])  # leading zeros restored
         self.assertEqual((lines[1]["quantity"], lines[1]["unit_price"]),
                          (Decimal("1000.00"), Decimal("12.50")))
 
@@ -225,10 +225,10 @@ class BoqStoreTest(unittest.TestCase):
         batch_id = boq_store.create_batch("link", TEST_USER)
         self.created.append(batch_id)
         line_id = boq_store.add_line(batch_id, "ชื่อของผู้ใช้", "ชิ้น", 2)
-        boq_store.link_product(line_id, self.tpso["id"])
+        boq_store.link_product(line_id, self.tpso["product_id"])
         line = boq_store.list_lines(batch_id)[0]
         self.assertEqual((line["product_id"], line["item_name"], line["unit"]),
-                         (self.tpso["id"], "ชื่อของผู้ใช้", "ชิ้น"))
+                         (self.tpso["product_id"], "ชื่อของผู้ใช้", "ชิ้น"))
         with self.assertRaises(ValueError):
             boq_store.link_product(line_id, -1)
         boq_store.set_status(batch_id, "confirmed")
@@ -240,7 +240,7 @@ class BoqStoreTest(unittest.TestCase):
         found = boq_store.search_products(word, limit=5)
         self.assertTrue(found)
         self.assertTrue(all(word in row["product_name"] for row in found))
-        self.assertEqual(boq_store.product_by_code(self.tpso["commodity_code"])["id"], self.tpso["id"])
+        self.assertEqual(boq_store.product_by_code(self.tpso["commodity_code"])["product_id"], self.tpso["product_id"])
 
 
 if __name__ == "__main__":

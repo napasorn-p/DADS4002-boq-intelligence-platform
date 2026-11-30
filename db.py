@@ -68,33 +68,34 @@ def execute(sql, params=()):
 
 
 # ---------- price rows (star schema) ----------
-# master_product is the product dimension (one row per product); the prices are the fact
-# tables material_prices_long (one row per store price) and tpso_price (one row per TPSO
-# monthly price), each linked to its product by product_id. These derived tables give
-# one row per price with its product's fields:
-#   id (the product, what user_input_line.product_id links to), price_id (the price row),
-#   source, store_name, item_id, commodity_code, category, product_name, unit, quantity,
-#   price (TPSO before VAT), availability, price_basis, note, price_period, retrieved_date
+# master_product is the product dimension (one row per product, key product_id); the
+# prices are the fact tables material_prices_long (one row per product x store, key
+# product_id + store_name) and tpso_price (one row per TPSO monthly price, key
+# product_id + type + curYear + curMonth). These derived tables give one row per price
+# with its product's fields:
+#   product_id (what user_input_line.product_id links to), source, store_name, item_id,
+#   commodity_code, category, product_name, unit, quantity, price (TPSO before VAT),
+#   availability, price_basis, note, price_period, retrieved_date
 # Use them as  "SELECT ... FROM " + PRICES + " WHERE ..."  (alias: p).
-_PRODUCT_COLUMNS = ("p.id, p.source, p.item_id, p.commodity_code, p.category, p.product_name,"
-                    " p.unit, p.quantity")
+_PRODUCT_COLUMNS = ("p.product_id, p.source, p.item_id, p.commodity_code, p.category,"
+                    " p.product_name, p.unit, p.quantity")
 RETAIL_PRICES_SQL = (
-    f"SELECT {_PRODUCT_COLUMNS}, r.id AS price_id, r.store_name, r.price, r.availability,"
+    f"SELECT {_PRODUCT_COLUMNS}, r.store_name, r.price, r.availability,"
     " r.price_basis, r.note, r.price_period, r.retrieved_date"
-    " FROM master_product p JOIN material_prices_long r ON r.product_id = p.id")
+    " FROM master_product p JOIN material_prices_long r ON r.product_id = p.product_id")
 TPSO_PRICES_SQL = (
-    f"SELECT {_PRODUCT_COLUMNS}, t.id AS price_id, CONCAT('สนค. (', t.typeName, ')') AS store_name,"
+    f"SELECT {_PRODUCT_COLUMNS}, CONCAT('สนค. (', t.typeName, ')') AS store_name,"
     " t.priceCur AS price, 'available' AS availability, 'tpso_reference' AS price_basis,"
     " NULL AS note, CONCAT(t.curYear, '-', LPAD(t.curMonth, 2, '0')) AS price_period,"
     " DATE(t.createdAt) AS retrieved_date"
-    " FROM master_product p JOIN tpso_price t ON t.product_id = p.id")
+    " FROM master_product p JOIN tpso_price t ON t.product_id = p.product_id")
 RETAIL_PRICES = f"({RETAIL_PRICES_SQL}) AS p"
 TPSO_PRICES = f"({TPSO_PRICES_SQL}) AS p"
 PRICES = f"({RETAIL_PRICES_SQL} UNION ALL {TPSO_PRICES_SQL}) AS p"
 # the latest priced row of each product (TPSO: latest month; stores: the cheapest)
 LATEST_PRICES = (
-    "(SELECT * FROM (SELECT q.*, ROW_NUMBER() OVER (PARTITION BY q.id"
-    " ORDER BY q.price_period DESC, q.price, q.price_id) AS pick"
+    "(SELECT * FROM (SELECT q.*, ROW_NUMBER() OVER (PARTITION BY q.product_id"
+    " ORDER BY q.price_period DESC, q.price, q.store_name) AS pick"
     f" FROM ({RETAIL_PRICES_SQL} UNION ALL {TPSO_PRICES_SQL}) AS q WHERE q.price IS NOT NULL) AS x"
     " WHERE x.pick = 1) AS p")
 
