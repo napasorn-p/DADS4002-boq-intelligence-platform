@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import analytics
 from analytics import common, spec_spread, store_coverage, store_vs_tpso, unit_converted
-from db import query
+from db import TPSO_PRICES, query
 
 
 def result(run, **choices):
@@ -20,7 +20,7 @@ class ReportNumbersTest(unittest.TestCase):
             self.assertAlmostEqual(float(gap), float((price - tpso_vat) / tpso_vat * 100), delta=0.2)
 
     def test_unit_conversion_of_cement(self):
-        tpso = query("SELECT price FROM master_product WHERE source = 'TPSO' AND item_id = 2")[0]
+        tpso = query("SELECT price FROM " + TPSO_PRICES + " WHERE item_id = 2")[0]
         expected = (tpso["price"] * Decimal("1.07") * Decimal("0.05")).quantize(Decimal("0.01"))
         cement = [r for r in result(unit_converted.run)["rows"] if r[0].startswith("ปูนซีเมนต์ปอร์ตแลนด์")]
         self.assertTrue(cement)

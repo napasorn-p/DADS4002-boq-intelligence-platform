@@ -15,7 +15,7 @@ Rules
 from analytics.common import (ALL, CENTRAL, MUTED, TEXT, VAT, categories, empty_chart,
                               filter_sql, store_color, stores, style_axes)
 from analytics.section_charts import bottom_legend
-from db import query
+from db import TPSO_PRICES_SQL, query
 
 THRESHOLDS = ["5", "10", "20"]  # % above the central price worth negotiating
 GREEN_BG, RED_BG, RED = "#E7F5EF", "#FDECEC", "#C2410C"
@@ -26,8 +26,8 @@ PAIRS = f"""
             ORDER BY price IS NOT NULL DESC, retrieved_date DESC, id DESC) AS pick
           FROM material_prices_long r) r
     JOIN (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY item_id
-            ORDER BY price_period DESC, id DESC) AS pick
-          FROM master_product t WHERE source = 'TPSO' AND item_id IS NOT NULL) t
+            ORDER BY price_period DESC, price_id DESC) AS pick
+          FROM ({TPSO_PRICES_SQL}) t WHERE item_id IS NOT NULL) t
       ON t.item_id = r.item_id AND t.unit = r.unit AND t.pick = 1
     WHERE r.pick = 1 AND r.price > 0 AND t.price > 0
 """

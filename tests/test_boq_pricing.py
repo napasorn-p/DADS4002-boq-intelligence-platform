@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import boq_pricing
 import boq_store
-from db import query
+from db import RETAIL_PRICES, query
 
 STORES = ["ร้าน A", "ร้าน B"]
 
@@ -145,16 +145,16 @@ class PricedLinesDatabaseTest(unittest.TestCase):
                 for t in ("master_product", "tpso_price", "material_prices_long")]
 
     def test_retail_line_compares_every_store(self):
-        rows = query("SELECT id, item_id, product_name, unit FROM master_product"
-                     " WHERE source = 'RETAIL' AND price IS NOT NULL ORDER BY id LIMIT 1")
+        rows = query("SELECT id, item_id, product_name, unit FROM " + RETAIL_PRICES +
+                     " WHERE price IS NOT NULL ORDER BY price_id LIMIT 1")
         if not rows:
             self.skipTest("no retail prices loaded")
         product = rows[0]
         boq_store.add_line(self.batch_id, product["product_name"][:255], product["unit"], 2,
                            product_id=product["id"])
-        prices = query("SELECT price FROM master_product WHERE source = 'RETAIL'"
-                       " AND item_id = %s AND unit = %s AND price IS NOT NULL",
-                       (product["item_id"], product["unit"]))
+        prices = query("SELECT price FROM material_prices_long"
+                       " WHERE product_id = %s AND unit = %s AND price IS NOT NULL",
+                       (product["id"], product["unit"]))
         result = boq_pricing.priced_lines(self.batch_id)[0]
         self.assertEqual(result["best"]["price"], min(p["price"] for p in prices))
         self.assertEqual(result["store_count_priced"], len(prices))
@@ -185,8 +185,8 @@ class PricedLinesDatabaseTest(unittest.TestCase):
         estimated = boq_pricing.estimate_stores()
         self.assertTrue(estimated <= set(boq_pricing.stores()))
         for store in estimated:
-            rows = query("SELECT COUNT(*) AS n FROM master_product WHERE source = 'RETAIL'"
-                         " AND store_name = %s AND price IS NOT NULL"
+            rows = query("SELECT COUNT(*) AS n FROM material_prices_long"
+                         " WHERE store_name = %s AND price IS NOT NULL"
                          " AND NOT (price_basis <=> 'estimate')", (store,))
             self.assertEqual(rows[0]["n"], 0, store)
 

@@ -17,7 +17,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from db import get_connection, query
+from db import LATEST_PRICES, PRICES, TPSO_PRICES, get_connection, query
 from logger import get_logger
 
 log = get_logger("boq_store")  # every change is also written to logs/app.log
@@ -91,18 +91,19 @@ def _to_decimal(value):
 def search_products(text, limit=100):
     """Find priced products whose name contains text (TPSO and retail)."""
     return query(
-        "SELECT id, source, store_name, product_name, unit, price, price_period"
-        " FROM master_product WHERE product_name LIKE %s AND price IS NOT NULL"
-        " ORDER BY source DESC, product_name LIMIT %s",
+        "SELECT id, price_id, source, store_name, product_name, unit, price, price_period"
+        " FROM " + PRICES + " WHERE product_name LIKE %s AND price IS NOT NULL"
+        " ORDER BY source = 'RETAIL' DESC, product_name, price_id LIMIT %s",
         (f"%{text.strip()}%", int(limit)))
 
 
 def product_by_code(commodity_code):
-    """Latest TPSO price row for a 16-digit commodity code, or None."""
+    """TPSO product for a 16-digit commodity code with its latest price, or None.
+    id is the product (master_product.id)."""
     rows = query(
-        "SELECT id, product_name, unit, price FROM master_product"
-        " WHERE source = 'TPSO' AND commodity_code = %s"
-        " ORDER BY price_period DESC LIMIT 1", (commodity_code.strip(),))
+        "SELECT id, product_name, unit, price FROM " + TPSO_PRICES +
+        " WHERE commodity_code = %s ORDER BY price_period DESC, price_id DESC LIMIT 1",
+        (commodity_code.strip(),))
     return rows[0] if rows else None
 
 
@@ -167,14 +168,17 @@ def delete_batch(batch_id):
 # ---------- lines ----------
 
 def list_lines(batch_id):
-    """Lines of a batch with the linked product's price (if any) and line totals."""
+    """Lines of a batch with the linked product's price (if any) and line totals.
+    The product's price is its latest one (TPSO: latest month; a store material: the
+    cheapest store, store_name)."""
     return query(
         "SELECT l.line_id, l.line_no, l.item_name, l.unit, l.quantity, l.unit_price, l.note,"
-        " l.product_id, p.product_name, p.store_name, p.unit AS product_unit,"
+        " l.product_id, m.product_name, p.store_name, m.unit AS product_unit,"
         " p.price AS product_price, p.price_period,"
         " l.quantity * l.unit_price AS line_total,"
-        " CASE WHEN p.unit = l.unit THEN l.quantity * p.price END AS product_total"
-        " FROM user_input_line l LEFT JOIN master_product p ON p.id = l.product_id"
+        " CASE WHEN m.unit = l.unit THEN l.quantity * p.price END AS product_total"
+        " FROM user_input_line l LEFT JOIN master_product m ON m.id = l.product_id"
+        " LEFT JOIN " + LATEST_PRICES + " ON p.id = l.product_id"
         " WHERE l.batch_id = %s ORDER BY l.line_no", (batch_id,))
 
 
