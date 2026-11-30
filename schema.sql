@@ -92,12 +92,14 @@ CREATE TABLE IF NOT EXISTS user_input_batch (
 
 -- One row per BOQ line a user enters by hand or uploads in a CSV. Users may create,
 -- edit and delete these rows (and their batch); the price tables above are read-only
--- for them. product_id optionally links the line to a product in master_product.
+-- for them. product_id optionally links the line to a product in master_product;
+-- link_method says how (auto / code / search / suggestion / manual, NULL = unknown).
 CREATE TABLE IF NOT EXISTS user_input_line (
   line_id int NOT NULL AUTO_INCREMENT,
   batch_id int NOT NULL,
   line_no int NOT NULL,
   product_id int DEFAULT NULL,
+  link_method enum('auto','code','search','suggestion','manual') DEFAULT NULL,
   item_name varchar(255) NOT NULL,
   unit varchar(30) NOT NULL,
   quantity decimal(12,2) NOT NULL,

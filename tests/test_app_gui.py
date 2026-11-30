@@ -29,8 +29,8 @@ class AppGuiImportTest(unittest.TestCase):
         import analytics
         import insight_sections
         sections = [r["section"] for r in analytics.REPORTS if r.get("view") == "section"]
-        self.assertEqual(sections, ["benchmark"])
-        for view in (insight_sections.BenchmarkView,):
+        self.assertEqual(sections, ["benchmark", "search"])
+        for view in (insight_sections.BenchmarkView, insight_sections.SearchView):
             for name in ("refresh", "show_tab", "reset_filters", "export_csv", "export_png",
                          "draw_overview", "draw_details"):
                 self.assertTrue(callable(getattr(view, name)), (view.__name__, name))

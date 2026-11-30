@@ -65,6 +65,14 @@ def project_options():
     return [ALL] + [_project_label(b) for b in boq_store.list_batches()]
 
 
+def selected_batches(project=ALL):
+    """The saved BOQs of a project_options() choice (all of them for ALL)."""
+    batches = boq_store.list_batches()
+    if project in (None, "", ALL):
+        return batches
+    return [b for b in batches if _project_label(b) == project]
+
+
 def filters():
     return [
         {"key": "project", "label": "โครงการ", "options": project_options()},
@@ -108,9 +116,7 @@ def dataset(project=ALL, store=ALL, search=""):
     Grain: one cell per BOQ line x source. project is ALL or a project_options() label;
     store narrows the sources; search keeps lines whose name contains the text.
     """
-    batches = boq_store.list_batches()
-    if project not in (None, "", ALL):
-        batches = [b for b in batches if _project_label(b) == project]
+    batches = selected_batches(project)
     shop_names = [s for s in sources() if store in (None, "", ALL) or s == store]
     search = (search or "").strip().lower()
     cells = []
