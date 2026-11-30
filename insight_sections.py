@@ -1,7 +1,7 @@
-"""Screens of insights 1, 2 and 4 in the Insight tab (Section 3 is coverage_view.py).
+"""Screen of insight 1 in the Insight tab (insight 2 is coverage_view.py).
 
 Drawn by app_gui for reports registered with "view": "section". Same layout as
-Section 3: title + export buttons, filters, 3 KPI cards, two tabs (overview / details),
+the coverage screen: title + export buttons, filters, 3 KPI cards, two tabs (overview / details),
 the chart or a table, a short insight, then legend, data source and limitations.
 All numbers come from the report's own module in analytics/ (dataset(), kpis(),
 insight(), footer(), draw_chart() and its tables), so every part uses the same data.
@@ -14,8 +14,8 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
 import analytics
-from analytics import spec_spread, store_vs_tpso, unit_converted
-from analytics.common import ALL, store_color
+from analytics import store_vs_tpso
+from analytics.common import store_color
 from analytics.section_charts import draw_table, format_value
 from app_gui import C, FONT, Btn, card, clear, label, para, wrap_text
 from coverage_view import Tooltip
@@ -24,13 +24,12 @@ from logger import get_logger
 log = get_logger("insight_sections")
 
 TABLE_MAX_HEIGHT = 440  # px; longer tables scroll inside
-GREEN_BG, RED_BG, LOW_BG = "#E7F5EF", "#FDECEC", "#D9EFEA"
+GREEN_BG, RED_BG = "#E7F5EF", "#FDECEC"
 
 
 def open_section(app, parent, report):
     """Called by app_gui for a report with "view": "section"."""
-    view = {"benchmark": BenchmarkView, "unit_price": UnitPriceView,
-            "brand": BrandView}[report["section"]]
+    view = {"benchmark": BenchmarkView}[report["section"]]
     return view(app, parent, report)
 
 
@@ -514,149 +513,3 @@ class BenchmarkView(SectionView):
 
 
 # ---------- Section 2 ----------
-
-class UnitPriceView(SectionView):
-    module = unit_converted
-    tabs = (("overview", "เปรียบเทียบราคาต่อหน่วย"), ("details", "ตารางราคาทุกร้าน"))
-
-    def on_filter(self, key):
-        if key == "group":  # materials of the chosen group only
-            self.set_options("material", unit_converted.material_options(self.vars["group"].get()))
-        self.refresh()
-
-    def draw_legend(self, frame):
-        self.data["stores_shown"] = self.data["stores"]
-        tk.Label(frame, text="  ", bg=unit_converted.CENTRAL).pack(side="left")
-        label(frame, " ราคากลาง สนค. +VAT", "small", "muted").pack(side="left", padx=(0, 14))
-        super().draw_legend(frame)
-        label(frame, "กรอบเข้ม = ราคาต่ำสุดของวัสดุนั้น", "small", "muted").pack(side="left")
-
-    def draw_overview(self):
-        def text(info):
-            gap = (float(info["price"]) - float(info["ref"])) / float(info["ref"]) * 100
-            return (f"{info['material']}\n{info['name']}: {money(info['price'])} บาท/{info['unit']}"
-                    + ("  (ราคาต่ำสุด)" if info["lowest"] else "")
-                    + (f"\nเทียบราคากลาง: {signed(gap)}" if info["name"] != "ราคากลาง สนค. +VAT"
-                       else "") + (f"\n{info['note']}" if info["note"] else ""))
-        self.embed_chart(text)
-
-    def draw_details(self):
-        shops = self.data["stores"]
-        columns = ([{"title": "วัสดุ"}, {"title": "หน่วยซื้อขาย", "width": 78},
-                    {"title": "ราคากลาง สนค. +VAT", "width": 96, "align": "e", "fmt": money}]
-                   + [{"title": s, "width": 92, "align": "e",
-                       "fmt": lambda v: v if v == "ไม่มีราคา" else money(v)} for s in shops]
-                   + [{"title": "ราคาต่ำสุด", "width": 86, "align": "e",
-                       "fmt": lambda v: v if v == "ไม่มีราคา" else money(v)},
-                      {"title": "ร้านที่ราคาต่ำสุด", "width": 120}])
-        _, rows = unit_converted.matrix_table(self.data)
-        lowest = {m["item_name"]: m for m in self.data["materials"]}
-
-        def style(row, col):
-            m = lowest[row[0]]
-            if 3 <= col < 3 + len(shops):
-                if row[col] == "ไม่มีราคา":
-                    return (None, C["muted"], False)
-                if shops[col - 3] in m["lowest_stores"]:
-                    return (LOW_BG, "#11766E", True)
-            return None
-
-        label(self.content, "ช่องสีเขียว = ราคาต่ำสุดของวัสดุนั้น (ถ้าเท่ากันหลายร้านจะเป็นสีเขียวทุกร้าน)"
-              " · \"ไม่มีราคา\" = ไม่พบราคาที่ใช้ได้ ไม่นับเป็น 0", "small", "muted").pack(
-            anchor="w", pady=(0, 8))
-        self.table(self.content, columns, rows, style=style,
-                   hover=lambda row: f"{row[0]}\nการคิดราคากลางต่อหน่วย: {lowest[row[0]]['basis']}")
-
-    def overview_csv(self):
-        return unit_converted.overview_table(self.data)
-
-    def details_csv(self):
-        return unit_converted.matrix_table(self.data)
-
-    def details_picture(self):
-        columns, rows = unit_converted.matrix_table(self.data)
-        shops = self.data["stores"]
-        fills = {}
-        for r, m in enumerate(self.data["materials"]):
-            for c, shop in enumerate(shops, start=3):
-                if shop in m["lowest_stores"]:
-                    fills[(r, c)] = (LOW_BG, "#11766E")
-        return columns, rows, fills
-
-
-# ---------- Section 4 ----------
-
-class BrandView(SectionView):
-    module = spec_spread
-    tabs = (("overview", "ภาพรวมความแตกต่างของราคา"), ("details", "รายละเอียดรายยี่ห้อ/รุ่น"))
-
-    def draw_legend(self, frame):
-        for color, text in ((spec_spread.LOW, "ถูกสุดในกลุ่ม"), (spec_spread.MID, "รุ่นอื่น"),
-                            (spec_spread.HIGH, "แพงสุดในกลุ่ม")):
-            tk.Label(frame, text="●", fg=color, bg=C["card"], font=FONT["base"]).pack(side="left")
-            label(frame, f" {text}", "small", "muted").pack(side="left", padx=(0, 14))
-        label(frame, "เส้น = ช่วงราคาถูกสุดถึงแพงสุดของกลุ่ม", "small", "muted").pack(side="left")
-
-    def draw_overview(self):
-        def text(m):
-            return (f"{m['name']}\nยี่ห้อ: {m['brand'] or '-'}"
-                    + (f" · รุ่น: {m['model']}" if m["model"] else "")
-                    + f"\nกลุ่ม: {m['grp']}\nราคากลาง: {money(m['price'])} บาท/{m['unit']}"
-                    f"\nเท่าของถูกสุด: {m['ratio']:.2f} · ต่างจากค่าเฉลี่ย {signed(m['vs_mean'])}"
-                    f"\nงวดราคา: {m['period']} · รหัส สนค. {m['code']}")
-        self.embed_chart(text)
-        label(self.content, "สถิติรายกลุ่ม", "bold").pack(anchor="w", pady=(10, 4))
-        columns, rows = spec_spread.group_table(self.data)
-        widths = [None, 60, 64, 88, 88, 88, 92, 64, 92]
-        fmts = [format_value, str, str, money, money, money, lambda v: f"{v:.2f}",
-                lambda v: f"{v:.1f}", lambda v: f"{v:.1f}"]
-        self.table(self.content, [{"title": t, "width": w, "fmt": f,
-                                   "align": "w" if i < 2 else "e"}
-                                  for i, (t, w, f) in enumerate(zip(columns, widths, fmts))],
-                   rows, sort=(6, True))
-
-    def draw_details(self):
-        columns, rows = spec_spread.model_table(self.data)
-        spec = [("ยี่ห้อ", 92, str, "w"), (columns[1], None, str, "w"), ("กลุ่มสินค้า", 150, str, "w"),
-                ("หน่วย", 52, str, "w"), ("ราคากลาง", 88, money, "e"),
-                ("ต่างจากถูกสุด (บาท)", 96, money, "e"),
-                ("เท่าของถูกสุด", 74, lambda v: f"{v:.2f}", "e"),
-                ("ต่างจากค่าเฉลี่ย %", 88, signed, "e"), ("งวดราคา", 70, str, "w")]
-        models = {m["code"]: m for m in self.data["models"]}
-
-        def style(row, col):
-            m = models[row[9]]
-            if col == 4 and m["is_low"]:
-                return (LOW_BG, "#11766E", True)
-            if col == 4 and m["is_high"]:
-                return ("#FDF1D6", "#8A5A00", True)
-            return None
-
-        label(self.content, f"{len(rows)} รุ่น · เรียงตามกลุ่มสินค้า แล้วราคาจากต่ำไปสูง · "
-              "คลิกหัวตารางเพื่อเรียงใหม่", "small", "muted").pack(anchor="w", pady=(0, 8))
-        self.table(self.content, [{"title": t, "width": w, "fmt": f, "align": a}
-                                  for t, w, f, a in spec], rows, style=style,
-                   hover=lambda row: (f"{row[1]}\nรหัส สนค. {row[9]}"
-                                      + (f" · รุ่น: {row[10]}" if row[10] != "-" else "")))
-
-    def overview_csv(self):
-        return spec_spread.group_table(self.data)
-
-    def details_csv(self):
-        return spec_spread.model_table(self.data)
-
-    def details_picture(self):
-        columns, rows = spec_spread.model_table(self.data)
-        columns, rows = columns[:9], [r[:9] for r in rows]
-        fills = {}
-        for r, row in enumerate(rows):
-            m = next(x for x in self.data["models"] if x["name"] == row[1] and x["price"] == row[4])
-            if m["is_low"]:
-                fills[(r, 4)] = (LOW_BG, "#11766E")
-            elif m["is_high"]:
-                fills[(r, 4)] = ("#FDF1D6", "#8A5A00")
-        return columns, rows, fills
-
-    @staticmethod
-    def picture_widths(columns):
-        return [0.9, 7.0, 2.3, 0.5, 0.95, 1.45, 1.05, 1.35, 0.8][:len(columns)]

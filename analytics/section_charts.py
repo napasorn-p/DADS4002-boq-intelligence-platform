@@ -1,4 +1,4 @@
-"""Matplotlib helpers used only by insights 1, 2 and 4 (no window needed)."""
+"""Matplotlib helpers used by the insight screens (no window needed)."""
 
 TEXT, MUTED, LINE = "#1E293B", "#526077", "#DDE1E7"
 

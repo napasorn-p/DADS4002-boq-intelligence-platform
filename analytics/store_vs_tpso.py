@@ -2,7 +2,7 @@
 
 One dataset (dataset()) feeds the KPI cards, the benchmark dot plot, the detail table,
 the insight and the exports. A pair is one material x store whose store unit is the
-same as the TPSO unit (materials sold in another unit are in unit_converted.py).
+same as the TPSO unit (materials sold in another unit are not compared).
 
 Rules
   * one store record per material x store (the table's key: product_id + store_name)
@@ -124,7 +124,7 @@ def footer(data):
     return [
         "แหล่งข้อมูล: ราคากลาง สนค. (ส่วนกลาง) งวด " + ", ".join(data["periods"] or ["-"])
         + " บวก VAT 7% · ราคาร้านค้ารวม VAT ตามที่บันทึกในฐานข้อมูล",
-        "ข้อจำกัด: เทียบเฉพาะวัสดุที่หน่วยร้านตรงกับหน่วย สนค. (ปูน เหล็ก อิฐมวลเบา อยู่ในข้อ 2) "
+        "ข้อจำกัด: เทียบเฉพาะวัสดุที่หน่วยร้านตรงกับหน่วย สนค. (ปูน เหล็ก อิฐมวลเบา ขายต่างหน่วย จึงไม่ได้เทียบ) "
         "สินค้าบางคู่ต่างยี่ห้อ/รุ่น/สี ดูหมายเหตุราคาร้านในตารางหรือเมื่อชี้ที่จุด",
     ]
 

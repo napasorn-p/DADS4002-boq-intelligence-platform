@@ -21,7 +21,7 @@ class AppGuiImportTest(unittest.TestCase):
         import coverage_view
         self.assertTrue(callable(coverage_view.CoverageView))
         views = [r for r in analytics.REPORTS if r.get("view") == "coverage"]
-        self.assertEqual(len(views), 1, "insight 3 uses its own screen")
+        self.assertEqual(len(views), 1, "insight 2 uses its own screen")
         for name in ("refresh", "show_tab", "reset_filters", "export_csv", "export_png"):
             self.assertTrue(callable(getattr(coverage_view.CoverageView, name)), name)
 
@@ -29,9 +29,8 @@ class AppGuiImportTest(unittest.TestCase):
         import analytics
         import insight_sections
         sections = [r["section"] for r in analytics.REPORTS if r.get("view") == "section"]
-        self.assertEqual(sections, ["benchmark", "unit_price", "brand"])
-        for view in (insight_sections.BenchmarkView, insight_sections.UnitPriceView,
-                     insight_sections.BrandView):
+        self.assertEqual(sections, ["benchmark"])
+        for view in (insight_sections.BenchmarkView,):
             for name in ("refresh", "show_tab", "reset_filters", "export_csv", "export_png",
                          "draw_overview", "draw_details"):
                 self.assertTrue(callable(getattr(view, name)), (view.__name__, name))
