@@ -36,6 +36,69 @@ class AppGuiImportTest(unittest.TestCase):
                          "draw_overview", "draw_details"):
                 self.assertTrue(callable(getattr(view, name)), (view.__name__, name))
 
+    def test_redraw_keeps_the_scroll_position(self):
+        """Redrawing (clear, then draw) briefly shortens the page; the view must come back
+        to where the user was, not jump to the top. Tk is replaced by a small stand-in
+        that clamps the view like a real canvas does."""
+        import app_gui
+
+        class Canvas:
+            def __init__(self):
+                self.top, self.height, self.visible = 0.0, 0, 500
+
+            def _clamp(self):
+                self.top = max(0.0, min(self.top, max(self.height - self.visible, 0)))
+
+            def configure(self, scrollregion):
+                self.height = scrollregion[3]
+                self._clamp()
+
+            def yview_moveto(self, fraction):
+                self.top = fraction * self.height
+                self._clamp()
+
+            def yview_scroll(self, steps, _what):
+                self.top += steps * 20
+                self._clamp()
+
+            def canvasy(self, y):
+                return self.top + y
+
+            def winfo_height(self):
+                return self.visible
+
+            def winfo_width(self):
+                return 1000
+
+        class Body:
+            height = 3000
+
+            def winfo_reqheight(self):
+                return self.height
+
+        page = app_gui.ScrollPage.__new__(app_gui.ScrollPage)
+        page.canvas, page.body, page.offset = Canvas(), Body(), 0
+        page._update_region()
+        for _ in range(40):  # the user scrolls down 800 px with the wheel
+            page.scroll(type("Event", (), {"delta": -120})())
+        self.assertEqual(page.canvas.top, 800)
+        page.body.height = 300   # clear(): the content is short for a moment
+        page._update_region()
+        self.assertEqual(page.canvas.top, 0)
+        page.body.height = 3100  # drawn again
+        page._update_region()
+        self.assertEqual(page.canvas.top, 800, "back where the user was")
+        page.body.height = 900   # genuinely shorter: as far down as it goes
+        page._update_region()
+        self.assertEqual(page.canvas.top, 400)
+        page.canvas.yview = lambda *a: page.canvas.yview_moveto(float(a[1]))
+        page._scrollbar("moveto", 0.1)  # dragging the scrollbar is remembered too
+        self.assertEqual(page.offset, 90)
+        page.to_top()            # a new tab starts at the top
+        page.body.height = 3000
+        page._update_region()
+        self.assertEqual(page.canvas.top, 0)
+
     def test_formatting(self):
         import datetime
         from decimal import Decimal

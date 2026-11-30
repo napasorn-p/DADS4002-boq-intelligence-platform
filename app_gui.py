@@ -226,13 +226,20 @@ def clear(frame):
 
 
 class ScrollPage(tk.Frame):
-    """A page that scrolls vertically; content is centred and at most max_width wide."""
+    """A page that scrolls vertically; content is centred and at most max_width wide.
+
+    The page remembers where the user scrolled to (offset, in pixels). Redrawing part of
+    the page (clear() then draw again) briefly makes the content short, which would let
+    Tk move the view to the top; every size change puts the view back at the offset,
+    or as far down as the new content allows.
+    """
 
     def __init__(self, parent, max_width=1080):
         super().__init__(parent, bg=C["bg"])
         self.max_width = max_width
+        self.offset = 0  # pixels from the top, set only when the user scrolls
         self.canvas = tk.Canvas(self, bg=C["bg"], highlightthickness=0, bd=0)
-        scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        scrollbar = ttk.Scrollbar(self, orient="vertical", command=self._scrollbar)
         self.canvas.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -247,15 +254,27 @@ class ScrollPage(tk.Frame):
         self._update_region()
 
     def _update_region(self):
-        height = max(self.body.winfo_reqheight(), self.canvas.winfo_height())
+        visible = self.canvas.winfo_height()
+        height = max(self.body.winfo_reqheight(), visible)
         self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(), height))
+        top = min(self.offset, max(height - visible, 0))
+        self.canvas.yview_moveto(top / height if height else 0)
+
+    def _remember(self):
+        self.offset = max(self.canvas.canvasy(0), 0)
+
+    def _scrollbar(self, *args):
+        self.canvas.yview(*args)
+        self._remember()
 
     def scroll(self, event):
         if self.body.winfo_reqheight() > self.canvas.winfo_height():
             self.canvas.yview_scroll(int(-event.delta / 120) or (-1 if event.delta > 0 else 1),
                                      "units")
+            self._remember()
 
     def to_top(self):
+        self.offset = 0
         self.canvas.yview_moveto(0)
 
 
