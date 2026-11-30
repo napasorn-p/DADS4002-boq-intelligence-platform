@@ -10,7 +10,7 @@ from analytics import store_coverage as sc
 from analytics.common import ALL, MATERIALS
 from db import get_connection, query
 
-P, N, R = sc.PRICED, sc.NOT_FOUND, sc.RFQ
+P, N = sc.PRICED, sc.NOT_FOUND
 
 
 def cell(item, store, status, name=None):
@@ -25,7 +25,7 @@ class CoverageDataTest(unittest.TestCase):
         total = len(data["materials"])
         self.assertEqual(data["kpi"]["materials"], total)
         for s in data["summary"]:
-            self.assertEqual(s[P] + s[N] + s[R], total, s["store"])
+            self.assertEqual(s[P] + s[N], total, s["store"])
             in_matrix = sum(m["cells"][s["store"]]["status"] == P for m in data["materials"])
             self.assertEqual(s[P], in_matrix, s["store"])
             self.assertEqual(s["coverage"], round(s[P] / total * 100) if total else None)
@@ -41,13 +41,12 @@ class CoverageDataTest(unittest.TestCase):
         self.check_consistent(data)
         items = query("SELECT COUNT(DISTINCT item_id) AS n FROM material_prices_long")[0]["n"]
         self.assertEqual(data["kpi"]["materials"], items)
-        priced = query("SELECT store_name, SUM(price IS NOT NULL) AS n, "
-                       "SUM(price IS NULL AND availability = 'quote_only') AS q "
-                       "FROM material_prices_long GROUP BY store_name")
+        priced = query("SELECT store_name, SUM(price IS NOT NULL) AS n, SUM(price IS NULL) AS q"
+                       " FROM material_prices_long GROUP BY store_name")
         by_store = {s["store"]: s for s in data["summary"]}
         for row in priced:
             self.assertEqual(by_store[row["store_name"]][P], row["n"])
-            self.assertEqual(by_store[row["store_name"]][R], row["q"])
+            self.assertEqual(by_store[row["store_name"]][N], row["q"], "quote_only counts as no price")
 
     def test_every_filter_keeps_numbers_consistent(self):
         for spec in sc.filters():
@@ -95,9 +94,11 @@ class CoverageDataTest(unittest.TestCase):
         self.assertNotIn("ปูน", sc.material_options("งานระบบน้ำและสุขาภิบาล"))
         self.assertIn("ท่อ", sc.material_options("งานระบบน้ำและสุขาภิบาล"))
 
-    def test_store_with_priced_not_found_and_rfq(self):
-        mixed = [s for s in sc.dataset()["summary"] if s[P] and s[N] and s[R]]
-        self.assertTrue(mixed, "the data has a store with all three statuses")
+    def test_only_two_statuses(self):
+        self.assertEqual(sc.ORDER, (P, N))
+        mixed = [s for s in sc.dataset()["summary"] if s[P] and s[N]]
+        self.assertTrue(mixed, "the data has a store with both statuses")
+        self.assertNotIn("ใบเสนอราคา", sc.insight(sc.dataset()))
 
     def test_duplicate_records_keep_one_priced_latest(self):
         """The rule in PICKED, run on a temporary copy with duplicates."""
@@ -126,11 +127,11 @@ class CoverageBuildTest(unittest.TestCase):
     def test_missing_record_zero_store_and_ties(self):
         cells = [cell(1, "A", P), cell(1, "B", P), cell(1, "C", N),
                  cell(2, "A", P), cell(2, "B", P),  # no record for C
-                 cell(3, "A", R), cell(3, "B", R), cell(3, "C", R)]
+                 cell(3, "A", N), cell(3, "B", N), cell(3, "C", N)]
         data = sc.build(cells, ["A", "B", "C"])
         by_store = {s["store"]: s for s in data["summary"]}
         self.assertEqual(data["materials"][1]["cells"]["C"]["status"], N)
-        self.assertEqual((by_store["C"][P], by_store["C"][N], by_store["C"][R]), (0, 2, 1))
+        self.assertEqual((by_store["C"][P], by_store["C"][N]), (0, 3))
         self.assertEqual(by_store["C"]["coverage"], 0)
         self.assertEqual([s["store"] for s in data["summary"]], ["A", "B", "C"],
                          "equal coverage keeps the stores' order")
@@ -178,7 +179,7 @@ class CoverageMatrixTest(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         buffer = io.StringIO()
         csv.writer(buffer).writerows([columns] + rows)
-        self.assertIn("ไม่ขาย / ไม่พบ", buffer.getvalue())
+        self.assertIn("ไม่มีราคา", buffer.getvalue())
         columns, rows = sc.summary_table(self.data)
         self.assertEqual(len(rows), len(self.data["stores"]))
 
