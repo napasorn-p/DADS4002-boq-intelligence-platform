@@ -111,7 +111,7 @@ class CoverageDataTest(unittest.TestCase):
                 (1, None, "not_found", "2026-11-29"),
                 (2, 100, "available", "2026-10-01"),
                 (3, 120, "available", "2026-11-01")])
-            cur.execute(f"SELECT id, price FROM ({sc.PICKED.format(table='dup')}) p"
+            cur.execute(f"SELECT price FROM ({sc.PICKED.format(table='dup')}) p"
                         " WHERE p.pick = 1")
             rows = cur.fetchall()
         finally:

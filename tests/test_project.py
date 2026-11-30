@@ -39,23 +39,24 @@ class DatabaseTest(unittest.TestCase):
         stores = query("SELECT product_id, COUNT(*) AS n FROM material_prices_long"
                        " GROUP BY product_id ORDER BY product_id LIMIT 1")[0]
         self.assertGreater(stores["n"], 1, "one store material has a price in each store")
-        pile = query("SELECT p.id, r.id AS first_price FROM master_product p JOIN"
-                     " material_prices_long r ON r.product_id = p.id"
-                     " WHERE p.product_name LIKE %s ORDER BY r.id LIMIT 1", ("เสาเข็มไอ I-22%",))
-        self.assertEqual(pile[0]["id"], pile[0]["first_price"], "id = its first price row")
+        pile = query("SELECT r.product_id, COUNT(*) AS n FROM master_product p JOIN"
+                     " material_prices_long r ON r.product_id = p.product_id"
+                     " WHERE p.product_name LIKE %s GROUP BY r.product_id", ("เสาเข็มไอ I-22%",))
+        self.assertEqual([(r["product_id"], r["n"]) for r in pile], [(20000001, 5)],
+                         "one product id for the same material in every store")
         names = query("SELECT COUNT(*) AS n, COUNT(DISTINCT product_name) AS names"
                       " FROM master_product WHERE source = 'TPSO'")[0]
         self.assertEqual(names["n"], names["names"], "one TPSO product per commodityNameTH")
 
     def test_fact_rows_match_their_product(self):
         wrong_tpso = query(
-            "SELECT COUNT(*) AS n FROM tpso_price t JOIN master_product p ON p.id = t.product_id"
+            "SELECT COUNT(*) AS n FROM tpso_price t JOIN master_product p ON p.product_id = t.product_id"
             " WHERE p.source <> 'TPSO' OR p.product_name <> t.commodityNameTH"
             " OR p.commodity_code <> t.commodityCode OR p.unit <> t.unitName")
         self.assertEqual(wrong_tpso[0]["n"], 0)
         wrong_retail = query(
             "SELECT COUNT(*) AS n FROM material_prices_long r"
-            " JOIN master_product p ON p.id = r.product_id"
+            " JOIN master_product p ON p.product_id = r.product_id"
             " WHERE p.source <> 'RETAIL' OR p.item_id <> r.item_id OR p.product_name <> r.item_name"
             " OR p.unit <> r.unit OR p.category <> r.category")
         self.assertEqual(wrong_retail[0]["n"], 0)
@@ -125,18 +126,26 @@ class ReportsTest(unittest.TestCase):
 
 
 class ImportDataTest(unittest.TestCase):
+    @staticmethod
+    def file_row(row, record_id=1, **changes):
+        """A tpso_price row written in the TPSO file layout (the file also has a record id)."""
+        raw = dict(row, id=record_id, priceCur=str(row["priceCur"]),
+                   createdAt=row["createdAt"].isoformat())
+        raw.update(changes)
+        raw.pop("product_id")
+        return raw
+
     def test_real_tpso_row_round_trip(self):
         """A real tpso_price row, written in the TPSO file layout, is read back unchanged."""
-        row = query("SELECT * FROM tpso_price ORDER BY id LIMIT 1")[0]
-        raw = dict(row, priceCur=str(row["priceCur"]), createdAt=row["createdAt"].isoformat())
-        cleaned = import_data.clean_row(raw)
-        master = query("SELECT * FROM " + TPSO_PRICES + " WHERE price_id = %s", (row["id"],))[0]
-        self.assertEqual(cleaned["id"], master["price_id"])
-        self.assertEqual(cleaned["name"], master["product_name"])
-        self.assertEqual(cleaned["store_name"], master["store_name"])
-        self.assertEqual(cleaned["period"], master["price_period"])
-        self.assertEqual(cleaned["price"], master["price"])
-        self.assertEqual(cleaned["created_at"].date(), master["retrieved_date"])
+        row = query("SELECT * FROM tpso_price ORDER BY product_id LIMIT 1")[0]
+        cleaned = import_data.clean_row(self.file_row(row))
+        shown = query("SELECT * FROM " + TPSO_PRICES + " WHERE product_id = %s",
+                      (row["product_id"],))[0]
+        self.assertEqual(cleaned["name"], shown["product_name"])
+        self.assertEqual(cleaned["store_name"], shown["store_name"])
+        self.assertEqual(cleaned["period"], shown["price_period"])
+        self.assertEqual(cleaned["price"], shown["price"])
+        self.assertEqual(cleaned["created_at"].date(), shown["retrieved_date"])
 
     def import_rows(self, rows):
         """Import rows in the TPSO file layout, return what was written, then undo it."""
@@ -151,11 +160,11 @@ class ImportDataTest(unittest.TestCase):
         try:
             counts = import_data.import_file(conn, handle.name)
             cursor = conn.cursor(dictionary=True)
-            ids = [r["id"] for r in rows]
-            cursor.execute("SELECT t.id, t.product_id, p.product_name FROM tpso_price t"
-                           " JOIN master_product p ON p.id = t.product_id WHERE t.id IN (%s, %s)",
-                           tuple(ids))
-            written = {r["id"]: r for r in cursor.fetchall()}
+            cursor.execute("SELECT t.product_id, t.curYear, t.curMonth, p.product_name"
+                           " FROM tpso_price t JOIN master_product p ON p.product_id = t.product_id"
+                           " WHERE t.commodityNameTH IN (" + ", ".join(["%s"] * len(rows)) + ")",
+                           tuple(r["commodityNameTH"] for r in rows))
+            written = cursor.fetchall()
             cursor.close()
         finally:
             conn.rollback()
@@ -164,27 +173,29 @@ class ImportDataTest(unittest.TestCase):
 
     def test_new_month_is_a_price_of_the_same_product(self):
         """A product is found by commodityNameTH: a new month adds a price, not a product."""
-        row = query("SELECT * FROM tpso_price ORDER BY id LIMIT 1")[0]
-        free = query("SELECT MAX(id) + 1 AS a, MAX(id) + 2 AS b FROM"
-                     " (SELECT id FROM master_product UNION ALL SELECT id FROM tpso_price) x")[0]
+        row = query("SELECT * FROM tpso_price ORDER BY product_id LIMIT 1")[0]
+        free = query("SELECT MAX(product_id) + 1 AS n FROM master_product")[0]["n"]
         month = 1 if row["curMonth"] != 1 else 2
-        same = dict(row, id=free["a"], curMonth=month, curYear=row["curYear"] + 1)
-        new = dict(row, id=free["b"], commodityNameTH=row["commodityNameTH"] + " (ทดสอบ)")
-        for r in (same, new):
-            r.pop("product_id")
-            r["priceCur"], r["createdAt"] = str(r["priceCur"]), r["createdAt"].isoformat()
+        same = self.file_row(row, free + 10, curMonth=month, curYear=row["curYear"] + 1)
+        new = self.file_row(row, free + 11, commodityNameTH=row["commodityNameTH"] + " (ทดสอบ)")
+        again = self.file_row(row, free + 12)  # the month already in the database
         products = query("SELECT COUNT(*) AS n FROM master_product")[0]["n"]
-        (inserted, skipped, rejected), written = self.import_rows([same, new])
-        self.assertEqual((inserted, skipped, rejected), (2, 0, 0))
-        self.assertEqual(written[same["id"]]["product_id"], row["product_id"])
-        self.assertEqual(written[new["id"]]["product_id"], new["id"], "a new name is a new product")
+        (inserted, skipped, rejected), written = self.import_rows([same, new, again])
+        self.assertEqual((inserted, skipped, rejected), (2, 1, 0))
+        by_name = {}
+        for w in written:
+            by_name.setdefault(w["product_name"], []).append(w)
+        self.assertEqual({w["product_id"] for w in by_name[row["commodityNameTH"]]},
+                         {row["product_id"]}, "same name: the same product, one more month")
+        self.assertEqual(len(by_name[row["commodityNameTH"]]), 2)
+        self.assertEqual([w["product_id"] for w in by_name[new["commodityNameTH"]]],
+                         [new["id"]], "a new name is a new product")
         self.assertEqual(query("SELECT COUNT(*) AS n FROM master_product")[0]["n"], products,
                          "the test import was rolled back")
 
     def test_rows_without_price_are_rejected(self):
-        row = query("SELECT * FROM tpso_price ORDER BY id LIMIT 1")[0]
-        raw = dict(row, priceCur=None, createdAt=row["createdAt"].isoformat())
-        self.assertIsNone(import_data.clean_row(raw))
+        row = query("SELECT * FROM tpso_price ORDER BY product_id LIMIT 1")[0]
+        self.assertIsNone(import_data.clean_row(self.file_row(row, priceCur=None)))
 
 
 if __name__ == "__main__":

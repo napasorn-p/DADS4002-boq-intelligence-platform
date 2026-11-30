@@ -7,7 +7,7 @@ screen is in baht per bag / bar / block. One dataset (dataset()) feeds the KPI c
 the small-multiple chart, the price matrix, the insight and the exports.
 
 Rules
-  * one store record per material x store (priced first, latest date, latest id) and
+  * one store record per material x store (priced first, latest date) and
     one TPSO record per material (latest price period)
   * a store without a valid price (> 0) is "no price", never 0
   * store prices include VAT; the TPSO price is x 1.07 and x the conversion factor
@@ -59,19 +59,19 @@ def dataset(group=ALL, store=ALL, material=ALL):
     cells = query(
         f"WITH conv AS ({_conv_sql()}),"
         " retail AS (SELECT r.*, ROW_NUMBER() OVER (PARTITION BY item_id, store_name"
-        "   ORDER BY price IS NOT NULL DESC, retrieved_date DESC, id DESC) AS pick"
+        "   ORDER BY price IS NOT NULL DESC, retrieved_date DESC) AS pick"
         "   FROM material_prices_long r),"
         " ref AS (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY item_id"
-        "   ORDER BY price_period DESC, price_id DESC) AS pick"
+        "   ORDER BY price_period DESC, product_id DESC) AS pick"
         f"   FROM ({TPSO_PRICES_SQL}) t WHERE item_id IS NOT NULL),"
         " items AS (SELECT c.item_id, c.grp, c.factor, MIN(r.item_name) AS item_name,"
         "   MIN(r.unit) AS unit FROM conv c JOIN material_prices_long r ON r.item_id = c.item_id"
         f"   WHERE (%s = '{ALL}' OR c.grp = %s) AND (%s = '{ALL}' OR r.item_name = %s)"
         "   GROUP BY c.item_id, c.grp, c.factor),"
-        " shops AS (SELECT store_name, MIN(id) AS first_id FROM material_prices_long"
+        " shops AS (SELECT store_name FROM material_prices_long"
         f"   WHERE (%s = '{ALL}' OR store_name = %s) GROUP BY store_name),"
         " cells AS ("
-        "   SELECT i.item_id, i.grp, i.item_name, i.unit, s.store_name, s.first_id,"
+        "   SELECT i.item_id, i.grp, i.item_name, i.unit, s.store_name,"
         "   CASE WHEN r.price > 0 THEN r.price END AS price, r.note, r.price_basis,"
         "   r.retrieved_date, t.unit AS ref_unit, t.price_period, t.product_name AS ref_name,"
         f"  ROUND(t.price * {VAT} * i.factor, 2) AS ref_price"
@@ -82,7 +82,7 @@ def dataset(group=ALL, store=ALL, material=ALL):
         " SELECT cells.*,"
         " ROUND((price - ref_price) / ref_price * 100, 1) AS gap_pct,"
         " MIN(price) OVER (PARTITION BY item_id) AS lowest"
-        " FROM cells ORDER BY item_id, first_id",
+        " FROM cells ORDER BY item_id, store_name",
         [group, group, material, material, store, store])
     materials = {}
     for c in cells:

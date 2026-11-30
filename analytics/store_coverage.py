@@ -45,9 +45,9 @@ SORT = {
 
 
 # The record kept for each material x store (see dataset()).
-PICKED = ("SELECT id, item_id, store_name, price, availability, price_basis, note, retrieved_date,"
+PICKED = ("SELECT item_id, store_name, price, availability, price_basis, note, retrieved_date,"
           " ROW_NUMBER() OVER (PARTITION BY item_id, store_name"
-          " ORDER BY price IS NOT NULL DESC, retrieved_date DESC, id DESC) AS pick FROM {table}")
+          " ORDER BY price IS NOT NULL DESC, retrieved_date DESC) AS pick FROM {table}")
 
 
 # ---------- filter choices ----------
@@ -111,7 +111,7 @@ def dataset(category=ALL, material=ALL, store=ALL, search=""):
         "  MIN(category) AS category FROM material_prices_long WHERE 1 = 1" + item_where +
         "  GROUP BY item_id),"
         " shops AS ("
-        "  SELECT store_name, MIN(id) AS first_id FROM material_prices_long WHERE 1 = 1"
+        "  SELECT store_name FROM material_prices_long WHERE 1 = 1"
         + store_where + " GROUP BY store_name)"
         " SELECT i.item_id, i.item_name, i.unit, i.category, s.store_name, p.price,"
         " p.availability, p.price_basis, p.note, p.retrieved_date,"
@@ -121,7 +121,7 @@ def dataset(category=ALL, material=ALL, store=ALL, search=""):
         " FROM items i CROSS JOIN shops s"
         " LEFT JOIN picked p ON p.item_id = i.item_id AND p.store_name = s.store_name"
         "  AND p.pick = 1"
-        " ORDER BY i.item_id, s.first_id", item_params + store_params)
+        " ORDER BY i.item_id, s.store_name", item_params + store_params)
 
     shop_names = list(dict.fromkeys(c["store_name"] for c in cells))
     if not shop_names:  # no materials match: still list the stores in the filter

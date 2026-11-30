@@ -5,8 +5,8 @@ the insight and the exports. A pair is one material x store whose store unit is 
 same as the TPSO unit (materials sold in another unit are in unit_converted.py).
 
 Rules
-  * one store record per material x store (priced first, then latest date, latest id)
-  * one TPSO record per material (latest price period, then latest id)
+  * one store record per material x store (the table's key: product_id + store_name)
+  * one TPSO record per material (latest price period)
   * only prices above zero are compared
   * store prices include VAT; the TPSO price is before VAT, so it is x 1.07
   * difference = store price - TPSO+VAT; deviation % = difference / TPSO+VAT x 100
@@ -23,10 +23,10 @@ GREEN_BG, RED_BG, RED = "#E7F5EF", "#FDECEC", "#C2410C"
 # the store record and the TPSO record kept for each material (see the module doc)
 PAIRS = f"""
     FROM (SELECT r.*, ROW_NUMBER() OVER (PARTITION BY item_id, store_name
-            ORDER BY price IS NOT NULL DESC, retrieved_date DESC, id DESC) AS pick
+            ORDER BY price IS NOT NULL DESC, retrieved_date DESC) AS pick
           FROM material_prices_long r) r
     JOIN (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY item_id
-            ORDER BY price_period DESC, price_id DESC) AS pick
+            ORDER BY price_period DESC, product_id DESC) AS pick
           FROM ({TPSO_PRICES_SQL}) t WHERE item_id IS NOT NULL) t
       ON t.item_id = r.item_id AND t.unit = r.unit AND t.pick = 1
     WHERE r.pick = 1 AND r.price > 0 AND t.price > 0

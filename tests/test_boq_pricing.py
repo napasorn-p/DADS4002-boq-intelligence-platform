@@ -145,16 +145,16 @@ class PricedLinesDatabaseTest(unittest.TestCase):
                 for t in ("master_product", "tpso_price", "material_prices_long")]
 
     def test_retail_line_compares_every_store(self):
-        rows = query("SELECT id, item_id, product_name, unit FROM " + RETAIL_PRICES +
-                     " WHERE price IS NOT NULL ORDER BY price_id LIMIT 1")
+        rows = query("SELECT product_id, item_id, product_name, unit FROM " + RETAIL_PRICES +
+                     " WHERE price IS NOT NULL ORDER BY product_id, store_name LIMIT 1")
         if not rows:
             self.skipTest("no retail prices loaded")
         product = rows[0]
         boq_store.add_line(self.batch_id, product["product_name"][:255], product["unit"], 2,
-                           product_id=product["id"])
+                           product_id=product["product_id"])
         prices = query("SELECT price FROM material_prices_long"
                        " WHERE product_id = %s AND unit = %s AND price IS NOT NULL",
-                       (product["id"], product["unit"]))
+                       (product["product_id"], product["unit"]))
         result = boq_pricing.priced_lines(self.batch_id)[0]
         self.assertEqual(result["best"]["price"], min(p["price"] for p in prices))
         self.assertEqual(result["store_count_priced"], len(prices))
@@ -171,7 +171,7 @@ class PricedLinesDatabaseTest(unittest.TestCase):
     def test_search_ignores_tone_marks(self):
         a = boq_pricing.find_products("ก๊อกน้ำ", limit=50)
         b = boq_pricing.find_products("ก็อก น้ำ", limit=50)
-        self.assertEqual([r["id"] for r in a["rows"]], [r["id"] for r in b["rows"]])
+        self.assertEqual([r["product_id"] for r in a["rows"]], [r["product_id"] for r in b["rows"]])
 
     def test_search_uses_synonyms(self):
         direct = boq_pricing.find_products("พีวีซี", limit=1)["total"]

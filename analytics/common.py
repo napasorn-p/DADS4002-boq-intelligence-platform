@@ -21,9 +21,9 @@ def store_color(store):
 
 
 def stores():
-    """Retail store names, in the order they were entered."""
+    """Retail store names (in name order)."""
     return [r["store_name"] for r in query(
-        "SELECT store_name FROM material_prices_long GROUP BY store_name ORDER BY MIN(id)")]
+        "SELECT store_name FROM material_prices_long GROUP BY store_name ORDER BY store_name")]
 
 
 def categories():
