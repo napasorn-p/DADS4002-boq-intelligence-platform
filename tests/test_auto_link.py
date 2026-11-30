@@ -85,5 +85,48 @@ class AutoLinkImportTest(unittest.TestCase):
         self.assertIsNone(rows[0]["product_id"], "linking happens only when importing")
 
 
+
+class SimilarProductsTest(unittest.TestCase):
+    """Suggestions (user confirms) search every product_name in master_product."""
+
+    LONG_NOTE = "งานฐานราก ตอม่อ เสา คาน พื้น ชั้นล่าง ตามแบบ ST-01"
+
+    def test_a_long_note_does_not_hide_suggestions(self):
+        without = boq_pricing.similar_products("ปูนซีเมนต์", "กก.")
+        with_note = boq_pricing.similar_products("ปูนซีเมนต์", "กก.", self.LONG_NOTE)
+        self.assertTrue(with_note)
+        self.assertEqual([f["product_id"] for f in with_note], [f["product_id"] for f in without])
+
+    def test_stores_and_tpso_both_searched(self):
+        found = boq_pricing.similar_products("ปูนซีเมนต์", "กก.")
+        self.assertEqual({f["source"] for f in found}, {"RETAIL", "TPSO"})
+        for f in found:
+            self.assertIsNotNone(f["line_price"], "every cement price converts to กก.")
+        tpso = [f for f in found if f["source"] == "TPSO"][0]
+        price = boq_pricing.query("SELECT price FROM master_product WHERE id = %s",
+                                  (tpso["product_id"],))[0]["price"]
+        self.assertEqual(tpso["price"], boq_pricing.with_vat(price), "TPSO shown with VAT")
+
+    def test_boq_wording_and_sizes(self):
+        found = boq_pricing.similar_products("เหล็กเสริม RB 6 มม.", "เส้น")
+        self.assertIn("6 มม.", found[0]["name"], "the 6 mm bar comes first")
+        found = boq_pricing.similar_products("ตงเหล็ก C-150x75x20x3.2 มม.", "ท่อน")
+        self.assertTrue(found and "ตัวซี" in found[0]["name"])
+
+    def test_nothing_for_labour(self):
+        self.assertEqual(boq_pricing.similar_products("งานขุดหลุม", "ลบ.ม."), [])
+        self.assertEqual(boq_pricing.similar_products("", "ชิ้น"), [])
+
+    def test_linking_a_tpso_suggestion_prices_the_line(self):
+        batch_id = boq_store.create_batch("ทดสอบ similar", TEST_USER)
+        self.addCleanup(boq_store.delete_batch, batch_id)
+        line_id = boq_store.add_line(batch_id, "ปูนซีเมนต์", "กก.", 924, note=self.LONG_NOTE)
+        tpso = [f for f in boq_pricing.similar_products("ปูนซีเมนต์", "กก.", self.LONG_NOTE)
+                if f["source"] == "TPSO"][0]
+        boq_store.link_product(line_id, tpso["product_id"])
+        line = boq_pricing.priced_lines(batch_id)[0]
+        self.assertEqual(line["best"]["price"], tpso["line_price"])
+
+
 if __name__ == "__main__":
     unittest.main()

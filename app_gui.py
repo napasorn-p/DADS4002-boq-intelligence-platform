@@ -795,10 +795,11 @@ class App(tk.Tk):
                              self.load()))
 
     def use_similar(self, line, item):
-        """Link the line to a similar store product after the user confirms it."""
+        """Link the line to a similar product (store or TPSO) after the user confirms it."""
+        uses = (f"ระบบจะใช้ราคากลาง สนค. + VAT ของสินค้านี้" if item.get("source") == "TPSO"
+                else f"ระบบจะใช้ราคาของทุกร้านที่ขายสินค้านี้ ({item['store_count']} ร้าน)")
         question = (f"ใช้ \"{item['name']}\" เทียบราคาแทน \"{line['item_name']}\" ?\n\n"
-                    f"ระบบจะใช้ราคาของทุกร้านที่ขายสินค้านี้ ({item['store_count']} ร้าน) "
-                    "ชื่อ หน่วย และจำนวนของรายการยังเหมือนเดิม")
+                    f"{uses} ชื่อ หน่วย และจำนวนของรายการยังเหมือนเดิม")
         if line["product_id"] is not None:
             question += "\nรายการนี้ผูกกับสินค้าอื่นอยู่ (เช่นรหัส สนค.) จะเปลี่ยนเป็นสินค้านี้แทน"
         if not messagebox.askyesno("ใช้สินค้านี้เทียบราคา", question, parent=self):
@@ -1030,21 +1031,23 @@ class App(tk.Tk):
             self._render_similar(detail, line)
 
     def _render_similar(self, detail, line):
-        """Store products with a similar name and the same unit; linked only on click."""
-        found = self.run(lambda: boq_pricing.similar_store_items(
+        """Products (stores and TPSO) with a similar product_name; linked only on click."""
+        found = self.run(lambda: boq_pricing.similar_products(
             line["item_name"], line["unit"], line["note"]))
         if not isinstance(found, list):
             found = []
         box = tk.Frame(detail, bg=C["card"], highlightthickness=1,
                        highlightbackground=C["border"], padx=14, pady=10)
         box.pack(fill="x", pady=(10, 0))
-        label(box, f"สินค้าร้านค้าที่ชื่อใกล้เคียง (ราคาแปลงเป็นหน่วย{line['unit']}ของรายการ)", "bold").pack(anchor="w")
+        label(box, f"สินค้าที่ชื่อใกล้เคียง จากร้านค้าและราคากลาง สนค. (ราคาแปลงเป็นหน่วย"
+                   f"{line['unit']}ของรายการ)", "bold").pack(anchor="w")
         if not found:
-            para(box, "ยังไม่มีสินค้าร้านค้าที่ชื่อใกล้เคียง จึงยังเทียบราคาระหว่างร้านไม่ได้",
+            para(box, "ไม่พบสินค้าที่ชื่อใกล้เคียงในฐานข้อมูล (เช่น ค่าแรง) กรอกราคาต่อหน่วยเองได้",
                  "small").pack(fill="x", pady=(2, 0))
             return
-        para(box, "ตรวจให้แน่ใจว่าเป็นสินค้าเดียวกันก่อนกด \"ใช้สินค้านี้เทียบ\" "
-                  "ระบบจะใช้ราคาของทุกร้านที่ขายสินค้านั้น", "small").pack(fill="x", pady=(2, 6))
+        para(box, "ตรวจให้แน่ใจว่าเป็นสินค้าเดียวกันก่อนกด \"ใช้สินค้านี้เทียบ\" สินค้าร้านค้า"
+                  "จะเทียบราคาทุกร้านที่ขาย ส่วนราคากลาง สนค. ใช้ราคากลางบวก VAT 7%",
+             "small").pack(fill="x", pady=(2, 6))
         for item in found:
             row = tk.Frame(box, bg=C["card"], pady=6)
             row.pack(fill="x")
@@ -1052,8 +1055,11 @@ class App(tk.Tk):
             texts = tk.Frame(row, bg=C["card"])
             texts.grid(row=0, column=0, sticky="we")
             para(texts, item["name"], "bold", "text").pack(fill="x")
-            info = (f"มีราคา {item['store_count']} ร้าน · เริ่ม {baht(item['min_price'])} / "
-                    f"{item['unit']}")
+            if item.get("source") == "TPSO":
+                info = f"ราคากลาง สนค. +VAT {baht(item['price'])} / {item['unit']}"
+            else:
+                info = (f"ร้านค้า · มีราคา {item['store_count']} ร้าน · เริ่ม "
+                        f"{baht(item['min_price'])} / {item['unit']}")
             if not item["same_unit"]:
                 if item["line_price"] is None:
                     info += f" (แปลงเป็น{line['unit']}ไม่ได้ จึงยังเทียบราคาไม่ได้)"
