@@ -24,6 +24,13 @@ CREATE DATABASE /*!32312 IF NOT EXISTS*/ `boq_intelligence` /*!40100 DEFAULT CHA
 USE `boq_intelligence`;
 
 --
+-- Drop the tables that point to master_product first, so a database made from an
+-- older dump (other keys) can be replaced. Added by hand: keep it when re-exporting.
+--
+
+DROP TABLE IF EXISTS `user_input_line`, `material_prices_long`, `tpso_price`;
+
+--
 -- Table structure for table `master_product`
 --
 

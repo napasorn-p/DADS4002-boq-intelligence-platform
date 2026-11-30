@@ -238,6 +238,12 @@ Each row becomes a `tpso_price` row linked to the TPSO product with the same `co
 mysqldump -u root -p --databases boq_intelligence --no-tablespaces --set-gtid-purged=OFF > db/boq_intelligence_dump.sql
 ```
 
+Then put this line back right after ``USE `boq_intelligence`;`` in the new file (an export does not write it; `tests/test_project.py` checks it). Without it, importing over a database made from an older dump fails with *ERROR 3734 ... in the referenced table 'master_product'* and leaves `master_product` missing:
+
+```sql
+DROP TABLE IF EXISTS `user_input_line`, `material_prices_long`, `tpso_price`;
+```
+
 Commit it on a branch and open a pull request.
 
 Rules:
