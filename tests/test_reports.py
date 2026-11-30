@@ -19,8 +19,8 @@ class ReportNumbersTest(unittest.TestCase):
             self.assertAlmostEqual(float(gap), float((price - tpso_vat) / tpso_vat * 100), delta=0.2)
 
     def test_store_coverage_adds_up(self):
-        for store, items, priced, not_sold, quote_only, pct in result(store_coverage.run)["rows"]:
-            self.assertEqual(priced + not_sold + quote_only, items, store)
+        for store, items, priced, no_price, pct in result(store_coverage.run)["rows"]:
+            self.assertEqual(priced + no_price, items, store)
             self.assertEqual(pct, round(priced / items * 100))
 
 class ReportFiltersTest(unittest.TestCase):

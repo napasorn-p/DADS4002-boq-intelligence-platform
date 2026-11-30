@@ -6,10 +6,10 @@ material x store, so the numbers always agree with each other.
 
 Status of a cell (from material_prices_long):
   PRICED        a price is recorded (price IS NOT NULL)
-  RFQ_REQUIRED  no price, the store sells it on quotation only (availability 'quote_only')
-  NOT_FOUND     no price for any other reason: availability 'not_sold' or 'not_found',
-                or no record at all for that material and store. This means no price was
-                found, not that the store certainly does not sell it.
+  NOT_FOUND     no price: availability 'not_sold', 'not_found' or 'quote_only' (the store
+                gives a price only on request), or no record at all for that material
+                and store. This means no price was found, not that the store certainly
+                does not sell it.
 "PRICED" means a price is in the database; it is not a stock check.
 """
 
@@ -17,14 +17,13 @@ from analytics.common import (ALL, MATERIALS, MUTED, TEXT, categories, empty_cha
                               material_sql, stores, style_axes)
 from db import query
 
-PRICED, NOT_FOUND, RFQ = "PRICED", "NOT_FOUND", "RFQ_REQUIRED"
+PRICED, NOT_FOUND = "PRICED", "NOT_FOUND"
 # status -> (label, symbol in the matrix, fill colour, text colour)
 STATUS = {
     PRICED: ("มีราคา", "✓", "#11766E", "#FFFFFF"),
-    NOT_FOUND: ("ไม่ขาย / ไม่พบ", "—", "#C9CFD9", "#1E293B"),
-    RFQ: ("ต้องขอใบเสนอราคา", "RFQ", "#F0A500", "#1E293B"),
+    NOT_FOUND: ("ไม่มีราคา", "—", "#C9CFD9", "#1E293B"),
 }
-ORDER = (PRICED, NOT_FOUND, RFQ)
+ORDER = (PRICED, NOT_FOUND)
 NOTE = "สถานะ \"มีราคา\" หมายถึงพบข้อมูลราคาในฐานข้อมูล ไม่ใช่การยืนยันว่ามีสินค้าในสต็อก"
 
 # Matrix controls: which materials to list and in what order.
@@ -32,7 +31,6 @@ SHOW = {
     "วัสดุทั้งหมด": lambda m, n: True,
     "มีราคาครบทุกร้าน": lambda m, n: m["priced"] == n,
     "มีราคาไม่ครบทุกร้าน": lambda m, n: m["priced"] < n,
-    "ต้องขอใบเสนอราคาอย่างน้อย 1 ร้าน": lambda m, n: m["rfq"] > 0,
     "ไม่พบราคาจากร้านใดเลย": lambda m, n: m["priced"] == 0,
 }
 SORT = {
@@ -115,9 +113,7 @@ def dataset(category=ALL, material=ALL, store=ALL, search=""):
         + store_where + " GROUP BY store_name)"
         " SELECT i.item_id, i.item_name, i.unit, i.category, s.store_name, p.price,"
         " p.availability, p.price_basis, p.note, p.retrieved_date,"
-        " CASE WHEN p.price IS NOT NULL THEN 'PRICED'"
-        "      WHEN p.availability = 'quote_only' THEN 'RFQ_REQUIRED'"
-        "      ELSE 'NOT_FOUND' END AS status"
+        " CASE WHEN p.price IS NOT NULL THEN 'PRICED' ELSE 'NOT_FOUND' END AS status"
         " FROM items i CROSS JOIN shops s"
         " LEFT JOIN picked p ON p.item_id = i.item_id AND p.store_name = s.store_name"
         "  AND p.pick = 1"
@@ -143,10 +139,9 @@ def build(cells, shop_names, category_names=()):
         m = materials.setdefault(cell["item_id"], {
             "item_id": cell["item_id"], "item_name": cell["item_name"], "unit": cell["unit"],
             "category": cell["category"], "category_order": category_order.get(cell["category"], 99),
-            "cells": {}, "priced": 0, "rfq": 0})
+            "cells": {}, "priced": 0})
         m["cells"][cell["store_name"]] = cell
         m["priced"] += cell["status"] == PRICED
-        m["rfq"] += cell["status"] == RFQ
     materials = list(materials.values())
     missing = {"status": NOT_FOUND, "price": None, "availability": None}
     for m in materials:
@@ -206,10 +201,6 @@ def insight(data):
         tied = [s["store"] for s in summary if s[PRICED] == best[PRICED]]
         parts.append(f"ยังไม่มีร้านที่มีข้อมูลราคาครบ; {_names(tied)} มีมากที่สุด "
                      f"{best[PRICED]}/{total} รายการ")
-    most_rfq = max((s[RFQ] for s in summary), default=0)
-    if most_rfq:
-        rfq_shops = [s["store"] for s in summary if s[RFQ] == most_rfq]
-        parts.append(f"{_names(rfq_shops)} มี {most_rfq} รายการที่ต้องขอใบเสนอราคา")
     if data["unpriced"]:
         where = "จากร้านใดเลย" if len(summary) > 1 else "จากร้านนี้"
         parts.append(f"{len(data['unpriced'])} รายการยังไม่พบราคา{where}")
@@ -221,9 +212,8 @@ def insight(data):
 
 
 def summary_table(data):
-    columns = ["ร้าน", "วัสดุทั้งหมด", "มีราคา", "ไม่ขาย / ไม่พบ", "ต้องขอใบเสนอราคา",
-               "ครอบคลุมราคา %"]
-    rows = [(s["store"], s["total"], s[PRICED], s[NOT_FOUND], s[RFQ], s["coverage"])
+    columns = ["ร้าน", "วัสดุทั้งหมด", "มีราคา", "ไม่มีราคา", "ครอบคลุมราคา %"]
+    rows = [(s["store"], s["total"], s[PRICED], s[NOT_FOUND], s["coverage"])
             for s in data["summary"]]
     return columns, rows
 
