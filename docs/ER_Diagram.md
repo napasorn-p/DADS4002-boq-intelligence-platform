@@ -6,30 +6,24 @@ Source of truth: `schema.sql`. Workbench model: `docs/boq_model.mwb`. Exported p
 
 ```mermaid
 erDiagram
-    MASTER_PRODUCT ||--o| TPSO_PRICE : "TPSO detail (same id)"
-    MASTER_PRODUCT ||--o| MATERIAL_PRICES_LONG : "retail detail (same id)"
+    MASTER_PRODUCT ||--|{ MATERIAL_PRICES_LONG : "store prices (product_id)"
+    MASTER_PRODUCT ||--|{ TPSO_PRICE : "TPSO monthly prices (product_id)"
     USER_INPUT_BATCH ||--o{ USER_INPUT_LINE : "has lines (deleted together)"
-    MASTER_PRODUCT |o--o{ USER_INPUT_LINE : "reference price (optional)"
+    MASTER_PRODUCT |o--o{ USER_INPUT_LINE : "linked product (optional)"
 
     MASTER_PRODUCT {
-        int id PK
+        int id PK "id of the first price row"
         enum source "TPSO or RETAIL"
-        varchar store_name
+        int item_id "store material"
         char commodity_code
-        int item_id
         varchar category
-        varchar product_name
+        varchar product_name "unique per source"
         varchar unit
         decimal quantity
-        decimal price
-        varchar availability
-        varchar price_basis
-        varchar note
-        char price_period
-        date retrieved_date
     }
     TPSO_PRICE {
-        int id PK, FK
+        int id PK
+        int product_id FK
         tinyint type
         varchar typeName
         varchar commodityCode
@@ -42,7 +36,8 @@ erDiagram
         datetime createdAt
     }
     MATERIAL_PRICES_LONG {
-        int id PK, FK
+        int id PK
+        int product_id FK
         int item_id
         varchar category
         varchar item_name
@@ -53,6 +48,7 @@ erDiagram
         varchar availability
         varchar price_basis
         varchar note
+        char price_period
         date retrieved_date
     }
     USER_INPUT_BATCH {
@@ -79,6 +75,8 @@ erDiagram
     }
 ```
 
-`tpso_price` and `material_prices_long` use the same `id` as their `master_product` row (the foreign key is on the primary key), so each detail row belongs to exactly one master row. `user_input_line` holds the BOQ lines users enter in the GUI (`app_gui.py`), by hand or from CSV; users may create, edit and delete batches and lines, while the price tables stay read-only for them. `product_id` optionally links a line to a price for comparison.
+Star schema for prices: `master_product` is the **dimension** (one row per product: one per store material, e.g. เสาเข็มไอ I-22 = `20000001`, and one per TPSO `commodityNameTH`). `material_prices_long` (one row per store price) and `tpso_price` (one row per TPSO monthly price) are **fact** tables; each row points to its product with `product_id` (non-identifying, 1 product : N prices). `user_input_line` holds the BOQ lines users enter in the GUI (`app_gui.py`), by hand or from CSV; users may create, edit and delete batches and lines, while the price tables stay read-only for them. `product_id` optionally links a line to a product (non-identifying, may be empty); the program then compares every price of that product.
 
-> `er_diagram.png` and `boq_model.mwb` do not show `user_input_line` yet: add it in Workbench and re-export.
+Workbench: all four relationships are 1:n non-identifying (dashed). `user_input_line.batch_id` → `user_input_batch` is ON DELETE CASCADE with unique (`batch_id`, `line_no`).
+
+> `er_diagram.png` and `boq_model.mwb` still show the old 1:1 layout: Reverse Engineer `boq_intelligence` in Workbench and re-export.

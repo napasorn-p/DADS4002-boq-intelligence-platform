@@ -12,7 +12,7 @@ from unittest import mock
 import analytics
 import import_data
 import main
-from db import get_connection, query, table_counts
+from db import TPSO_PRICES, get_connection, query, table_counts
 
 
 class DatabaseTest(unittest.TestCase):
@@ -24,23 +24,48 @@ class DatabaseTest(unittest.TestCase):
                   for t in ("master_product", "tpso_price", "material_prices_long")}
         self.assertGreater(counts["tpso_price"], 0, "no TPSO prices: import the team dump")
         self.assertGreater(counts["material_prices_long"], 0)
-        self.assertEqual(counts["master_product"],
-                         counts["tpso_price"] + counts["material_prices_long"],
-                         "every master_product row needs exactly one detail row")
+        used = query("SELECT COUNT(DISTINCT product_id) AS n FROM"
+                     " (SELECT product_id FROM tpso_price UNION ALL"
+                     "  SELECT product_id FROM material_prices_long) f")[0]["n"]
+        self.assertEqual(counts["master_product"], used, "every product has at least one price")
 
-    def test_detail_rows_match_master(self):
-        mismatched = query(
-            "SELECT COUNT(*) AS n FROM master_product m JOIN tpso_price t ON t.id = m.id"
-            " WHERE m.source <> 'TPSO' OR m.price <> t.priceCur OR m.commodity_code <> t.commodityCode")
-        self.assertEqual(mismatched[0]["n"], 0)
+    def test_star_schema_one_product_many_prices(self):
+        """master_product is the dimension: one row per store material and per TPSO name."""
+        retail = query("SELECT COUNT(*) AS n, COUNT(DISTINCT item_id) AS items"
+                       " FROM master_product WHERE source = 'RETAIL'")[0]
+        self.assertEqual(retail["n"], retail["items"])
+        self.assertEqual(retail["n"], query("SELECT COUNT(DISTINCT item_id) AS n"
+                                            " FROM material_prices_long")[0]["n"])
+        stores = query("SELECT product_id, COUNT(*) AS n FROM material_prices_long"
+                       " GROUP BY product_id ORDER BY product_id LIMIT 1")[0]
+        self.assertGreater(stores["n"], 1, "one store material has a price in each store")
+        pile = query("SELECT p.id, r.id AS first_price FROM master_product p JOIN"
+                     " material_prices_long r ON r.product_id = p.id"
+                     " WHERE p.product_name LIKE %s ORDER BY r.id LIMIT 1", ("เสาเข็มไอ I-22%",))
+        self.assertEqual(pile[0]["id"], pile[0]["first_price"], "id = its first price row")
+        names = query("SELECT COUNT(*) AS n, COUNT(DISTINCT product_name) AS names"
+                      " FROM master_product WHERE source = 'TPSO'")[0]
+        self.assertEqual(names["n"], names["names"], "one TPSO product per commodityNameTH")
+
+    def test_fact_rows_match_their_product(self):
+        wrong_tpso = query(
+            "SELECT COUNT(*) AS n FROM tpso_price t JOIN master_product p ON p.id = t.product_id"
+            " WHERE p.source <> 'TPSO' OR p.product_name <> t.commodityNameTH"
+            " OR p.commodity_code <> t.commodityCode OR p.unit <> t.unitName")
+        self.assertEqual(wrong_tpso[0]["n"], 0)
+        wrong_retail = query(
+            "SELECT COUNT(*) AS n FROM material_prices_long r"
+            " JOIN master_product p ON p.id = r.product_id"
+            " WHERE p.source <> 'RETAIL' OR p.item_id <> r.item_id OR p.product_name <> r.item_name"
+            " OR p.unit <> r.unit OR p.category <> r.category")
+        self.assertEqual(wrong_retail[0]["n"], 0)
 
     def test_estimated_prices_are_labelled(self):
         """Estimated store prices (not read from a store) must say so in price_basis and note."""
         unlabelled = query(
-            "SELECT COUNT(*) AS n FROM master_product WHERE source = 'RETAIL'"
-            " AND note LIKE %s AND NOT (price_basis <=> 'estimate')", ("%ราคาประเมิน%",))
+            "SELECT COUNT(*) AS n FROM material_prices_long WHERE note LIKE %s AND NOT (price_basis <=> 'estimate')", ("%ราคาประเมิน%",))
         self.assertEqual(unlabelled[0]["n"], 0, "estimated prices must have price_basis 'estimate'")
-        no_note = query("SELECT COUNT(*) AS n FROM master_product"
+        no_note = query("SELECT COUNT(*) AS n FROM material_prices_long"
                         " WHERE price_basis = 'estimate' AND (note IS NULL OR note = '')")
         self.assertEqual(no_note[0]["n"], 0, "estimated prices need a note saying where they come from")
 
@@ -105,12 +130,56 @@ class ImportDataTest(unittest.TestCase):
         row = query("SELECT * FROM tpso_price ORDER BY id LIMIT 1")[0]
         raw = dict(row, priceCur=str(row["priceCur"]), createdAt=row["createdAt"].isoformat())
         cleaned = import_data.clean_row(raw)
-        master = query("SELECT * FROM master_product WHERE id = %s", (row["id"],))[0]
-        self.assertEqual(cleaned["id"], master["id"])
+        master = query("SELECT * FROM " + TPSO_PRICES + " WHERE price_id = %s", (row["id"],))[0]
+        self.assertEqual(cleaned["id"], master["price_id"])
+        self.assertEqual(cleaned["name"], master["product_name"])
         self.assertEqual(cleaned["store_name"], master["store_name"])
         self.assertEqual(cleaned["period"], master["price_period"])
         self.assertEqual(cleaned["price"], master["price"])
         self.assertEqual(cleaned["created_at"].date(), master["retrieved_date"])
+
+    def import_rows(self, rows):
+        """Import rows in the TPSO file layout, return what was written, then undo it."""
+        import json
+        import tempfile
+        from pathlib import Path
+        handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+        json.dump(rows, handle, ensure_ascii=False, default=str)
+        handle.close()
+        self.addCleanup(Path(handle.name).unlink)
+        conn = get_connection()
+        try:
+            counts = import_data.import_file(conn, handle.name)
+            cursor = conn.cursor(dictionary=True)
+            ids = [r["id"] for r in rows]
+            cursor.execute("SELECT t.id, t.product_id, p.product_name FROM tpso_price t"
+                           " JOIN master_product p ON p.id = t.product_id WHERE t.id IN (%s, %s)",
+                           tuple(ids))
+            written = {r["id"]: r for r in cursor.fetchall()}
+            cursor.close()
+        finally:
+            conn.rollback()
+            conn.close()
+        return counts, written
+
+    def test_new_month_is_a_price_of_the_same_product(self):
+        """A product is found by commodityNameTH: a new month adds a price, not a product."""
+        row = query("SELECT * FROM tpso_price ORDER BY id LIMIT 1")[0]
+        free = query("SELECT MAX(id) + 1 AS a, MAX(id) + 2 AS b FROM"
+                     " (SELECT id FROM master_product UNION ALL SELECT id FROM tpso_price) x")[0]
+        month = 1 if row["curMonth"] != 1 else 2
+        same = dict(row, id=free["a"], curMonth=month, curYear=row["curYear"] + 1)
+        new = dict(row, id=free["b"], commodityNameTH=row["commodityNameTH"] + " (ทดสอบ)")
+        for r in (same, new):
+            r.pop("product_id")
+            r["priceCur"], r["createdAt"] = str(r["priceCur"]), r["createdAt"].isoformat()
+        products = query("SELECT COUNT(*) AS n FROM master_product")[0]["n"]
+        (inserted, skipped, rejected), written = self.import_rows([same, new])
+        self.assertEqual((inserted, skipped, rejected), (2, 0, 0))
+        self.assertEqual(written[same["id"]]["product_id"], row["product_id"])
+        self.assertEqual(written[new["id"]]["product_id"], new["id"], "a new name is a new product")
+        self.assertEqual(query("SELECT COUNT(*) AS n FROM master_product")[0]["n"], products,
+                         "the test import was rolled back")
 
     def test_rows_without_price_are_rejected(self):
         row = query("SELECT * FROM tpso_price ORDER BY id LIMIT 1")[0]

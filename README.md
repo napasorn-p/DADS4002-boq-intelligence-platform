@@ -40,7 +40,7 @@ DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน).
 
 4. Import ฐานข้อมูลทีม: Workbench → Server → Data Import → Import from Self-Contained File → เลือก `db/boq_intelligence_dump.sql` → Start Import (ทำใหม่ทุกครั้งที่ dump ใน `db/` เปลี่ยน)
 5. คัดลอก `.env.example` เป็น `.env` แล้วใส่ `DB_USER` / `DB_PASSWORD` ของ MySQL ในเครื่องตัวเอง (`DB_NAME=boq_intelligence`)
-6. รัน `python main.py` หน้าต่างโปรแกรมจะเปิด แถบล่างสุดต้องเห็น `master_product 5,646`
+6. รัน `python main.py` หน้าต่างโปรแกรมจะเปิด แถบล่างสุดต้องเห็น `master_product 5,498`
 
 **ทดสอบ (ทั้งสองทาง)**
 
@@ -186,9 +186,11 @@ tests/                python -m unittest -v
 
 Tables (diagram: `docs/er_diagram.png`, model: `docs/boq_model.mwb`, notes: `docs/ER_Diagram.md`):
 
-- `master_product`: every price, TPSO or retail (`source`), one row per product per period
-- `tpso_price`: TPSO fields, same `id` as its `master_product` row
-- `material_prices_long`: retail store fields, same `id` as its `master_product` row
+Prices use a star schema: `master_product` is the product **dimension**, `material_prices_long` and `tpso_price` are **fact** tables (one row per price) linked by `product_id` (1 product : N prices).
+
+- `master_product`: one row per product (`source` TPSO or RETAIL). RETAIL: one row per store material (`item_id`), e.g. เสาเข็มไอ I-22 = `20000001`; TPSO: one row per `commodityNameTH`. `id` = the id of the product's first price row
+- `material_prices_long`: one row per store price (material × store), `product_id` → `master_product`
+- `tpso_price`: one row per TPSO monthly price, `product_id` → `master_product` (a new month of the same name adds a row here, not a new product)
 - `user_input_batch`: one row per BOQ input session (manual or CSV); status draft / validated / has_error / confirmed
 - `user_input_line`: one row per BOQ line in a batch (`line_no`, `item_name`, `unit`, `quantity`, `unit_price`, `note`, optional `product_id` → `master_product`); deleted with its batch
 
@@ -206,13 +208,15 @@ What the dump contains (made 2026-11-28 from the database owner's Workbench):
 
 | Table | Rows | Content |
 |---|---|---|
-| `master_product` | 5,646 | 5,461 TPSO + 185 retail |
+| `master_product` | 5,498 | products: 5,461 TPSO names + 37 store materials |
 | `tpso_price` | 5,461 | TPSO ส่วนกลาง, ต.ค. 2569 (one month), cash price excl. VAT and delivery |
 | `material_prices_long` | 185 | 37 items × 5 stores: โฮมโปร, เฮียเชษฐ (web pages, Nov 2569; 34 without a price) and ไทวัสดุ, โกลบอลเฮ้าส์, ดูโฮม (estimates, `price_basis = 'estimate'`) |
 | `user_input_batch` | 0 | filled by the program |
 | `user_input_line` | 0 | filled by the program (GUI) |
 
-Price rows are identical to the database owner's Workbench export of 2026-11-28 (`new_schema_1test`); one test row in `user_input_batch` ("บ้านตัวอย่าง") was left out.
+Price rows are identical to the database owner's Workbench export of 2026-11-28 (`new_schema_1test`); one test row in `user_input_batch` ("บ้านตัวอย่าง") was left out. On 2026-11-30 the price tables were changed to the star schema with `db/migrate_star_schema.sql` (no price added, removed or changed; a database imported from an older dump can run that file once, or simply import the new dump).
+
+In code, read prices through `db.PRICES`, `db.RETAIL_PRICES`, `db.TPSO_PRICES` (one row per price with its product's fields; `id` = product, `price_id` = price row), e.g. `query("SELECT product_name, store_name, price FROM " + RETAIL_PRICES + " WHERE item_id = %s", (2,))`.
 
 **Empty tables only.** In Workbench: File → Open SQL Script → `schema.sql` → Execute (⚡). Or:
 
@@ -226,7 +230,7 @@ mysql -u root -p < schema.sql
 python import_data.py data_raw/<file>.json
 ```
 
-Rows are written the same way as the existing data: `id` = the TPSO record id, `store_name` = `สนค. (<typeName>)`, `availability` = `available`, `price_basis` = `tpso_reference`, `price_period` = `<curYear>-<MM>` in the Buddhist year (e.g. `2569-10`), `retrieved_date` = date of `createdAt`, plus a `tpso_price` row with the same `id`. Rows whose `id` is already in the database are skipped, so re-running is safe; rows without a valid id, price or month are rejected and counted. Several files can be given at once. `db.py` holds the shared connection (`get_connection()`).
+Each row becomes a `tpso_price` row (`id` = the TPSO record id) linked to the TPSO product with the same `commodityNameTH`; a name not seen before becomes a new `master_product` row (`id` = that record id). The app shows TPSO prices with `store_name` = `สนค. (<typeName>)` and `price_period` = `<curYear>-<MM>` in the Buddhist year (e.g. `2569-10`). Rows whose `id` is already in the database are skipped, so re-running is safe; rows without a valid id, price or month are rejected and counted. Several files can be given at once. `db.py` holds the shared connection (`get_connection()`).
 
 **Update the shared dump (database owner, after adding real data).** In Workbench: Server → Data Export → tick `boq_intelligence` → Dump Structure and Data → Export to Self-Contained File → tick Include Create Schema → Start Export. Or:
 

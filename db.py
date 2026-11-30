@@ -32,9 +32,9 @@ def get_connection():
 def query(sql, params=()):
     """Run a SELECT and return a list of dicts, e.g.
 
-        rows = query("SELECT product_name, price FROM master_product WHERE source = %s", ("TPSO",))
+        rows = query("SELECT product_name, unit FROM master_product WHERE source = %s", ("TPSO",))
         for row in rows:
-            print(row["product_name"], row["price"])
+            print(row["product_name"], row["unit"])
 
     Always pass values through params (the %s placeholders), never by building the SQL
     string yourself, so user input cannot break the query.
@@ -67,10 +67,42 @@ def execute(sql, params=()):
         conn.close()
 
 
+# ---------- price rows (star schema) ----------
+# master_product is the product dimension (one row per product); the prices are the fact
+# tables material_prices_long (one row per store price) and tpso_price (one row per TPSO
+# monthly price), each linked to its product by product_id. These derived tables give
+# one row per price with its product's fields:
+#   id (the product, what user_input_line.product_id links to), price_id (the price row),
+#   source, store_name, item_id, commodity_code, category, product_name, unit, quantity,
+#   price (TPSO before VAT), availability, price_basis, note, price_period, retrieved_date
+# Use them as  "SELECT ... FROM " + PRICES + " WHERE ..."  (alias: p).
+_PRODUCT_COLUMNS = ("p.id, p.source, p.item_id, p.commodity_code, p.category, p.product_name,"
+                    " p.unit, p.quantity")
+RETAIL_PRICES_SQL = (
+    f"SELECT {_PRODUCT_COLUMNS}, r.id AS price_id, r.store_name, r.price, r.availability,"
+    " r.price_basis, r.note, r.price_period, r.retrieved_date"
+    " FROM master_product p JOIN material_prices_long r ON r.product_id = p.id")
+TPSO_PRICES_SQL = (
+    f"SELECT {_PRODUCT_COLUMNS}, t.id AS price_id, CONCAT('สนค. (', t.typeName, ')') AS store_name,"
+    " t.priceCur AS price, 'available' AS availability, 'tpso_reference' AS price_basis,"
+    " NULL AS note, CONCAT(t.curYear, '-', LPAD(t.curMonth, 2, '0')) AS price_period,"
+    " DATE(t.createdAt) AS retrieved_date"
+    " FROM master_product p JOIN tpso_price t ON t.product_id = p.id")
+RETAIL_PRICES = f"({RETAIL_PRICES_SQL}) AS p"
+TPSO_PRICES = f"({TPSO_PRICES_SQL}) AS p"
+PRICES = f"({RETAIL_PRICES_SQL} UNION ALL {TPSO_PRICES_SQL}) AS p"
+# the latest priced row of each product (TPSO: latest month; stores: the cheapest)
+LATEST_PRICES = (
+    "(SELECT * FROM (SELECT q.*, ROW_NUMBER() OVER (PARTITION BY q.id"
+    " ORDER BY q.price_period DESC, q.price, q.price_id) AS pick"
+    f" FROM ({RETAIL_PRICES_SQL} UNION ALL {TPSO_PRICES_SQL}) AS q WHERE q.price IS NOT NULL) AS x"
+    " WHERE x.pick = 1) AS p")
+
+
 TABLES = ("master_product", "tpso_price", "material_prices_long", "user_input_batch",
           "user_input_line")
 
 
 def table_counts():
-    """Rows in each table of schema.sql, e.g. {"master_product": 5646, ...}."""
+    """Rows in each table of schema.sql, e.g. {"master_product": 5498, ...}."""
     return {table: query(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"] for table in TABLES}

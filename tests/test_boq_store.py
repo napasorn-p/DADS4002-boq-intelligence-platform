@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import boq_store
-from db import query
+from db import TPSO_PRICES, query
 
 TEST_USER = "unittest"
 
@@ -14,8 +14,8 @@ TEST_USER = "unittest"
 class BoqStoreTest(unittest.TestCase):
     def setUp(self):
         self.created = []
-        self.tpso = query("SELECT id, commodity_code, product_name, unit, price FROM master_product"
-                          " WHERE source = 'TPSO' AND price IS NOT NULL ORDER BY id LIMIT 1")[0]
+        self.tpso = query("SELECT id, commodity_code, product_name, unit, price FROM " + TPSO_PRICES +
+                          " WHERE price IS NOT NULL ORDER BY id LIMIT 1")[0]
         self.price_rows_before = self._price_table_counts()
 
     def tearDown(self):

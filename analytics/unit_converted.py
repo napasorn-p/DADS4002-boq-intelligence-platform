@@ -17,7 +17,7 @@ Rules
 from analytics.common import (ALL, CENTRAL, MUTED, TEXT, VAT, empty_chart, store_color, stores,
                               style_axes)
 from analytics.section_charts import bottom_legend
-from db import query
+from db import TPSO_PRICES_SQL, query
 
 # item_id -> (material group, TPSO units in one store unit, where the number comes from)
 CONVERSIONS = {
@@ -62,8 +62,8 @@ def dataset(group=ALL, store=ALL, material=ALL):
         "   ORDER BY price IS NOT NULL DESC, retrieved_date DESC, id DESC) AS pick"
         "   FROM material_prices_long r),"
         " ref AS (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY item_id"
-        "   ORDER BY price_period DESC, id DESC) AS pick"
-        "   FROM master_product t WHERE source = 'TPSO' AND item_id IS NOT NULL),"
+        "   ORDER BY price_period DESC, price_id DESC) AS pick"
+        f"   FROM ({TPSO_PRICES_SQL}) t WHERE item_id IS NOT NULL),"
         " items AS (SELECT c.item_id, c.grp, c.factor, MIN(r.item_name) AS item_name,"
         "   MIN(r.unit) AS unit FROM conv c JOIN material_prices_long r ON r.item_id = c.item_id"
         f"   WHERE (%s = '{ALL}' OR c.grp = %s) AND (%s = '{ALL}' OR r.item_name = %s)"

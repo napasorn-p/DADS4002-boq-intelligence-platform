@@ -1,4 +1,4 @@
-"""Import a TPSO monthly price file into master_product and tpso_price.
+"""Import a TPSO monthly price file into tpso_price (and new products into master_product).
 
 Usage:
     python import_data.py data_raw/<file>.json [more files ...]
@@ -7,15 +7,15 @@ The file is the TPSO monthly price JSON (index-api.tpso.go.th, CmiPrice/Month la
 a list of rows, or {"data": [...]}, each with commodityCode, commodityNameTH, unitName,
 curYear (Buddhist year), curMonth, priceCur, type (area code, 10 = ส่วนกลาง), typeName.
 
-Each valid row becomes one tpso_price row (a copy of the file's fields) and one
-master_product row with the same id, filled the same way as the team's existing data:
-  id              = the TPSO record id from the file
-  store_name      = "สนค. (<typeName>)", e.g. "สนค. (ส่วนกลาง)"
-  availability    = "available", price_basis = "tpso_reference"
-  price_period    = "<curYear>-<MM>" in the Buddhist year, e.g. "2569-10"
-  retrieved_date  = the date part of createdAt
+Star schema: master_product is the product dimension, tpso_price the fact table.
+Each valid row becomes one tpso_price row (a copy of the file's fields) whose product_id
+is the TPSO product with the same name (commodityNameTH). A name not seen before becomes
+a new master_product row (id = this record's id, product_name = commodityNameTH,
+commodity_code, unit), so a new month of an existing product adds only a price.
 Rows whose id is already in the database are skipped, so running the same file twice
 is safe. Rows without a usable id, price, month or year are rejected and counted.
+How the app shows a TPSO price (db.TPSO_PRICES):
+  store_name = "สนค. (<typeName>)", price_period = "<curYear>-<MM>" (Buddhist year)
 """
 
 import json
@@ -25,11 +25,6 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from db import get_connection
-
-# Fixed values written to master_product for every TPSO row (same as existing data).
-TPSO_AVAILABILITY = "available"
-TPSO_PRICE_BASIS = "tpso_reference"
-
 
 def read_rows(path):
     payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))
@@ -81,8 +76,12 @@ def clean_row(raw):
 
 def import_file(conn, path):
     cursor = conn.cursor()
-    cursor.execute("SELECT id FROM master_product")
+    cursor.execute("SELECT id FROM tpso_price")
     existing = {r[0] for r in cursor.fetchall()}
+    cursor.execute("SELECT product_name, id FROM master_product WHERE source = 'TPSO'")
+    products = dict(cursor.fetchall())
+    cursor.execute("SELECT id FROM master_product")
+    product_ids = {r[0] for r in cursor.fetchall()}
 
     master_rows, tpso_rows = [], []
     rejected = skipped = 0
@@ -95,23 +94,27 @@ def import_file(conn, path):
             skipped += 1
             continue
         existing.add(row["id"])
-        master_rows.append((row["id"], "TPSO", row["store_name"], row["code"], row["name"],
-                            row["unit"], row["price"], TPSO_AVAILABILITY, TPSO_PRICE_BASIS,
-                            row["period"], row["created_at"].date()))
-        tpso_rows.append((row["id"], row["area"], row["area_name"], row["code"], row["name"],
-                          row["unit"], row["month"], row["year"], row["price"],
+        product_id = products.get(row["name"])
+        if product_id is None:  # a product not seen before
+            if row["id"] in product_ids:
+                rejected += 1  # its id is already used by another product
+                continue
+            product_id = products[row["name"]] = row["id"]
+            product_ids.add(product_id)
+            master_rows.append((product_id, "TPSO", row["code"], row["name"], row["unit"]))
+        tpso_rows.append((row["id"], product_id, row["area"], row["area_name"], row["code"],
+                          row["name"], row["unit"], row["month"], row["year"], row["price"],
                           row["price_vat"], row["created_at"]))
 
     cursor.executemany(
-        "INSERT INTO master_product (id, source, store_name, commodity_code, product_name,"
-        " unit, price, availability, price_basis, price_period, retrieved_date)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", master_rows)
+        "INSERT INTO master_product (id, source, commodity_code, product_name, unit)"
+        " VALUES (%s, %s, %s, %s, %s)", master_rows)
     cursor.executemany(
-        "INSERT INTO tpso_price (id, type, typeName, commodityCode, commodityNameTH,"
+        "INSERT INTO tpso_price (id, product_id, type, typeName, commodityCode, commodityNameTH,"
         " unitName, curMonth, curYear, priceCur, priceVAT, createdAt)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", tpso_rows)
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", tpso_rows)
     cursor.close()
-    return len(master_rows), skipped, rejected
+    return len(tpso_rows), skipped, rejected
 
 
 def main(paths):

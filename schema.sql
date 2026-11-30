@@ -2,44 +2,44 @@
 -- BOQ Intelligence Platform: database structure (MySQL 8.0.16+).
 -- Source design: MySQL Workbench model docs/boq_model.mwb (ER diagram: docs/er_diagram.png).
 --
--- Tables
---   master_product        one row per product price, from TPSO or a retail store
---   tpso_price            TPSO monthly price fields, 1:1 with master_product (same id)
---   material_prices_long  retail store prices, 1:1 with master_product (same id)
+-- Tables (star schema for prices)
+--   master_product        DIMENSION: one row per product. RETAIL: one row per store
+--                         material (item_id); TPSO: one row per commodityNameTH
+--   material_prices_long  FACT: one row per store price (material x store),
+--                         product_id -> master_product (1 product : N prices)
+--   tpso_price            FACT: one row per TPSO monthly price,
+--                         product_id -> master_product (1 product : N prices)
 --   user_input_batch      one row per BOQ input session (manual entry or CSV upload)
---   user_input_line       one row per BOQ line in a batch (user-editable)
+--   user_input_line       one row per BOQ line in a batch (user-editable),
+--                         product_id -> master_product (optional)
 --
 -- Structure only: this file holds no data. Safe to run again; existing tables are kept.
 -- To rebuild from scratch: DROP DATABASE boq_intelligence; then run this file.
+-- db/migrate_star_schema.sql changes a database made from the old (1:1) layout.
 
 CREATE DATABASE IF NOT EXISTS boq_intelligence
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE boq_intelligence;
 
+-- id: the id of the product's first price row (e.g. เสาเข็มไอ I-22 = 20000001).
 CREATE TABLE IF NOT EXISTS master_product (
   id int NOT NULL,
   source enum('TPSO','RETAIL') NOT NULL,
-  store_name varchar(50) NOT NULL,
-  commodity_code char(16) DEFAULT NULL,
   item_id int DEFAULT NULL,
+  commodity_code char(16) DEFAULT NULL,
   category varchar(100) DEFAULT NULL,
   product_name varchar(500) NOT NULL,
   unit varchar(30) NOT NULL,
   quantity decimal(12,2) DEFAULT NULL,
-  price decimal(14,2) DEFAULT NULL,
-  availability varchar(20) NOT NULL,
-  price_basis varchar(40) DEFAULT NULL,
-  note varchar(500) DEFAULT NULL,
-  price_period char(7) NOT NULL,
-  retrieved_date date DEFAULT NULL,
   PRIMARY KEY (id),
+  UNIQUE KEY uq_product (source, product_name),
   KEY idx_commodity (commodity_code),
-  KEY idx_item (item_id),
-  KEY idx_store (store_name)
+  KEY idx_item (item_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS tpso_price (
   id int NOT NULL,
+  product_id int NOT NULL,
   type tinyint NOT NULL,
   typeName varchar(50) NOT NULL,
   commodityCode varchar(16) NOT NULL,
@@ -51,12 +51,14 @@ CREATE TABLE IF NOT EXISTS tpso_price (
   priceVAT decimal(14,2) DEFAULT NULL,
   createdAt datetime(6) NOT NULL,
   PRIMARY KEY (id),
+  UNIQUE KEY uq_product_period (product_id, type, curYear, curMonth),
   KEY idx_commodity (commodityCode),
-  CONSTRAINT fk_tpso_master FOREIGN KEY (id) REFERENCES master_product (id)
+  CONSTRAINT fk_tpso_product FOREIGN KEY (product_id) REFERENCES master_product (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS material_prices_long (
   id int NOT NULL,
+  product_id int NOT NULL,
   item_id int NOT NULL,
   category varchar(100) NOT NULL,
   item_name varchar(255) NOT NULL,
@@ -67,11 +69,13 @@ CREATE TABLE IF NOT EXISTS material_prices_long (
   availability varchar(20) NOT NULL,
   price_basis varchar(40) DEFAULT NULL,
   note varchar(500) DEFAULT NULL,
+  price_period char(7) NOT NULL,
   retrieved_date date DEFAULT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_item_store (item_id, store_name),
   KEY idx_store (store_name),
-  CONSTRAINT fk_retail_master FOREIGN KEY (id) REFERENCES master_product (id)
+  KEY idx_product (product_id),
+  CONSTRAINT fk_retail_product FOREIGN KEY (product_id) REFERENCES master_product (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS user_input_batch (
@@ -90,7 +94,7 @@ CREATE TABLE IF NOT EXISTS user_input_batch (
 
 -- One row per BOQ line a user enters by hand or uploads in a CSV. Users may create,
 -- edit and delete these rows (and their batch); the price tables above are read-only
--- for them. product_id optionally links the line to a price in master_product.
+-- for them. product_id optionally links the line to a product in master_product.
 CREATE TABLE IF NOT EXISTS user_input_line (
   line_id int NOT NULL AUTO_INCREMENT,
   batch_id int NOT NULL,

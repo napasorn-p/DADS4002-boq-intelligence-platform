@@ -103,8 +103,8 @@ class SimilarProductsTest(unittest.TestCase):
         for f in found:
             self.assertIsNotNone(f["line_price"], "every cement price converts to กก.")
         tpso = [f for f in found if f["source"] == "TPSO"][0]
-        price = boq_pricing.query("SELECT price FROM master_product WHERE id = %s",
-                                  (tpso["product_id"],))[0]["price"]
+        price = boq_pricing.query("SELECT price FROM " + boq_pricing.TPSO_PRICES +
+                                  " WHERE id = %s", (tpso["product_id"],))[0]["price"]
         self.assertEqual(tpso["price"], boq_pricing.with_vat(price), "TPSO shown with VAT")
 
     def test_boq_wording_and_sizes(self):

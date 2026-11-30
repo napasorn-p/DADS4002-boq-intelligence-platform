@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from analytics import spec_spread, store_vs_tpso, unit_converted
 from analytics.common import ALL
-from db import query
+from db import TPSO_PRICES, query
 
 VAT = Decimal("1.07")
 
@@ -18,8 +18,8 @@ class BenchmarkTest(unittest.TestCase):
         data = store_vs_tpso.dataset()
         self.assertTrue(data["pairs"])
         for p in data["pairs"]:
-            ref = query("SELECT price, unit FROM master_product WHERE source = 'TPSO'"
-                        " AND item_id = %s", (p["item_id"],))[0]
+            ref = query("SELECT price, unit FROM " + TPSO_PRICES + " WHERE item_id = %s",
+                        (p["item_id"],))[0]
             self.assertEqual(ref["unit"], p["unit"], "same unit only")
             self.assertEqual(p["ref_price"], (ref["price"] * VAT).quantize(Decimal("0.01")))
             self.assertAlmostEqual(float(p["diff"]),
@@ -73,7 +73,7 @@ class UnitPriceTest(unittest.TestCase):
         data = unit_converted.dataset()
         self.assertEqual(len(data["materials"]), len(unit_converted.CONVERSIONS))
         for m in data["materials"]:
-            ref = query("SELECT price FROM master_product WHERE source = 'TPSO' AND item_id = %s",
+            ref = query("SELECT price FROM " + TPSO_PRICES + " WHERE item_id = %s",
                         (m["item_id"],))[0]["price"]
             factor = Decimal(str(unit_converted.CONVERSIONS[m["item_id"]][1]))
             self.assertEqual(m["ref_price"], (ref * VAT * factor).quantize(Decimal("0.01")))
