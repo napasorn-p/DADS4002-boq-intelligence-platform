@@ -71,6 +71,18 @@ class DatabaseTest(unittest.TestCase):
         self.assertEqual(no_note[0]["n"], 0, "estimated prices need a note saying where they come from")
 
 
+class DumpFileTest(unittest.TestCase):
+    def test_dump_replaces_an_older_database(self):
+        """Importing the dump over an older layout must not fail on master_product: the
+        tables pointing to it are dropped first (a fresh Workbench export loses this)."""
+        from pathlib import Path
+        text = (Path(__file__).resolve().parent.parent / "db" / "boq_intelligence_dump.sql"
+                ).read_text(encoding="utf-8")
+        drop = text.find("DROP TABLE IF EXISTS `user_input_line`, `material_prices_long`, `tpso_price`;")
+        self.assertGreater(drop, 0, "add the DROP line after USE (see README)")
+        self.assertLess(drop, text.find("DROP TABLE IF EXISTS `master_product`"))
+
+
 class MainTest(unittest.TestCase):
     """main.py is the only entry point: it checks the database, then opens the window."""
 
