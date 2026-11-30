@@ -77,4 +77,5 @@ Star schema for prices: `master_product` is the **dimension** (one row per produ
 
 Workbench: `master_product` → `material_prices_long` and → `tpso_price` are 1:n **identifying** (solid line, `product_id` is part of the key); `user_input_batch` → `user_input_line` and `master_product` → `user_input_line` are 1:n non-identifying (dashed). `user_input_line.batch_id` → `user_input_batch` is ON DELETE CASCADE with unique (`batch_id`, `line_no`).
 
-> `er_diagram.png` and `boq_model.mwb` still show the old 1:1 layout: Reverse Engineer `boq_intelligence` in Workbench and re-export.
+> `boq_model.mwb` (2026-11-30): open diagram **EER Diagram3** (schema `boq_intelligence`, the five tables above). The file also keeps the older schemas `mydb` / `new_schema_1test` and diagrams "EER Diagram", "EER Diagram1", "EER Diagram2" from earlier layouts; they are not used.
+> `er_diagram.png` still shows the old 1:1 layout: export EER Diagram3 as PNG (File → Export → Export as PNG) to replace it.
