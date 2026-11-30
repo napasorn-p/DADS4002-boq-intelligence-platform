@@ -1,4 +1,4 @@
-"""Insight 3 (analytics/store_coverage.py): KPI cards, store chart and material matrix
+"""Insight 2 (analytics/store_coverage.py): KPI cards, store chart and material matrix
 come from one dataset and must agree. Real data from the team database, plus small
 hand-made cells for cases the data does not contain (no record, 0%, ties)."""
 

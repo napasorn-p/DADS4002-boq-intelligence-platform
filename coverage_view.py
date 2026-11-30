@@ -1,4 +1,4 @@
-"""Insight 3 screen in the Insight tab: material coverage of each store.
+"""Insight 2 screen in the Insight tab: material coverage of each store.
 
 Drawn by app_gui for the report registered with "view": "coverage". Only the window
 is here; every number comes from analytics/store_coverage.py (dataset()), so the KPI

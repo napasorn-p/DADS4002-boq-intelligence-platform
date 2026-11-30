@@ -1,4 +1,4 @@
-"""Insight 3: how much of the BOQ material list each store has price data for.
+"""Insight 2: how much of the BOQ material list each store has price data for.
 
 Everything on this screen (KPI cards, the per-store chart, the material matrix, the
 insight and both exports) comes from one dataset built by dataset(): one cell per
