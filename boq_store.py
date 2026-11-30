@@ -355,8 +355,10 @@ def import_file(path, created_by, project_name=None):
     """Create a batch from a CSV or Excel (.xlsx) file. Valid rows are saved; invalid rows
     are reported.
 
-    Returns (batch_id, saved_count, errors). Status is 'validated' when every row was
-    valid, otherwise 'has_error' (error_rows = number of rejected rows).
+    Lines without a commodity code or typed price are linked to a price by name when the
+    match is sure (auto_link). Returns (batch_id, saved_count, errors). Status is
+    'validated' when every row was valid, otherwise 'has_error' (error_rows = number of
+    rejected rows).
     """
     path = Path(path)
     rows, errors = read_file(path)
@@ -374,17 +376,35 @@ def import_file(path, created_by, project_name=None):
             ((project_name or "").strip() or path.stem, path.name[:255], created_by,
              len(rows) + len(errors), len(errors), "has_error" if errors else "validated"))
         batch_id = cursor.lastrowid
+        linked = auto_link(rows)
         for values in rows:
             _insert_line(cursor, batch_id, values, values["product_id"])
         conn.commit()
-        log.info("batch %s imported from %s by %s: %d lines saved, %d rows rejected",
-                 batch_id, path.name, created_by, len(rows), len(errors))
+        log.info("batch %s imported from %s by %s: %d lines saved (%d linked by name),"
+                 " %d rows rejected", batch_id, path.name, created_by, len(rows), linked,
+                 len(errors))
         return batch_id, len(rows), errors
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
+
+
+def auto_link(rows):
+    """Link rows that have no commodity code and no typed price to a price product by
+    name, when the match is sure (boq_pricing.match_product). A typed unit price is the
+    user's own price and is kept. Returns how many rows were linked."""
+    import boq_pricing  # read-only price module; imported here so CRUD never needs it
+    linked = 0
+    for values in rows:
+        if values["product_id"] is None and values["unit_price"] is None:
+            match = boq_pricing.match_product(values["item_name"], values["unit"],
+                                              values["note"])
+            if match:
+                values["product_id"] = match["product_id"]
+                linked += 1
+    return linked
 
 
 def import_csv(path, created_by, project_name=None):
