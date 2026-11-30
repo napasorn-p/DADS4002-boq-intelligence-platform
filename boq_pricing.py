@@ -22,7 +22,8 @@ Uploaded lines are linked automatically only when the match is sure (match_produ
 every keyword and size of the name in the product name, unit convertible, one material
 left; store before TPSO). Other lines without any store price can be matched by name
 (similar_store_items): the window suggests store products with a similar name, and
-links one only after the user confirms it.
+links one only after the user confirms it. similar_products does the same over every
+product_name in master_product (stores and TPSO); the window uses it.
 
 Search (find_products) ignores Thai tone marks and spaces, and also finds names that
 use a word with the same meaning (SYNONYMS), e.g. "ท่อ PVC" also finds "ท่อ พีวีซี".
@@ -386,6 +387,74 @@ def similar_store_items(name, unit, note=None, limit=3, min_score=SIMILAR_MIN_SC
     return found[:max(int(limit), 0)]
 
 
+_trigram_cache = {}
+
+
+def similar_products(name, unit, note=None, limit_each=3, min_score=SIMILAR_MIN_SCORE):
+    """Products whose product_name (master_product, stores and TPSO) looks like a BOQ
+    line, for the user to confirm. Nothing is linked here.
+
+    The score is the best of the name alone and the name with its note, so a long note
+    never hides a product the name alone would find. Store products are grouped per
+    item (one suggestion per item_id, linked to its cheapest store row so every store's
+    price is compared); each TPSO product is its own suggestion, priced + VAT. At most
+    limit_each store and limit_each TPSO suggestions, best score first. Each has
+    source ("RETAIL"/"TPSO"), product_id, name, unit, price (TPSO with VAT), score,
+    store_count and line_price / converted (price per line unit, None if no conversion).
+    """
+    text = " ".join(part for part in (name, note) if part)
+    boq_name = boq_wording(name)  # "ตงเหล็ก C" -> "เหล็กตัวซี", "RB 6" -> "เหล็กเส้นกลม SR 6"
+    forms = {form for source in (name, boq_name, text)
+             for form, _ in expand_query(_similar_form(source))}
+    heads = {form[:3] for source in (name, boq_name)
+             for form, _ in expand_query(_similar_form(source)) if len(form) >= 3}
+    sizes = _numbers(name)
+    if not heads:
+        return []
+    groups = {}
+    for row in _catalogue():
+        if not any(head in row["search_name"] for head in heads):
+            continue
+        key = ("RETAIL", row["item_id"]) if row["source"] == "RETAIL" else ("TPSO", row["id"])
+        groups.setdefault(key, []).append(row)
+    found = {"RETAIL": [], "TPSO": []}
+    for (source, _), rows in groups.items():
+        cheapest = min(rows, key=lambda r: (r["price"], r["id"]))
+        grams = _trigram_cache.get(cheapest["id"])
+        if grams is None:
+            grams = _trigram_cache[cheapest["id"]] = _trigrams(cheapest["product_name"])
+        score = max(_score(_trigrams(form), grams) for form in forms)
+        if score < min_score:
+            continue
+        price = cheapest["price"] if source == "RETAIL" else with_vat(cheapest["price"])
+        conversion = convert_unit(unit, cheapest["unit"], text, cheapest["product_name"])
+        found[source].append({
+            "source": source, "product_id": cheapest["id"], "item_id": cheapest["item_id"],
+            "name": cheapest["product_name"], "unit": cheapest["unit"], "price": price,
+            "min_price": price, "score": score,
+            "same_unit": unit_key(unit) == unit_key(cheapest["unit"]),
+            "line_price": (None if conversion is None else
+                           (Decimal(price) * conversion[0]).quantize(CENT)),
+            "converted": "" if conversion is None else conversion[1],
+            "assumed": bool(conversion and conversion[2]),
+            "sizes": len(sizes & _numbers(cheapest["product_name"])),
+            "store_count": len({r["store_name"] for r in rows}) if source == "RETAIL" else 0,
+            "estimate_only": all(r["price_basis"] == ESTIMATE_BASIS for r in rows)})
+    picked = []
+    for source in ("RETAIL", "TPSO"):
+        found[source].sort(key=lambda f: (-f["score"], -f["sizes"], f["line_price"] is None,
+                                          not f["same_unit"], f["price"]))
+        picked += found[source][:max(int(limit_each), 0)]
+    return sorted(picked, key=lambda f: -f["score"])
+
+
+def _score(first, second):
+    if not first or not second:
+        return 0.0
+    shared = len(first & second)
+    return (shared / len(first | second) + shared / len(first)) / 2
+
+
 # ---------- automatic matching when a file is uploaded ----------
 
 # BOQ wording -> the words used in price names (applied before keywords are taken)
@@ -407,12 +476,18 @@ def _numbers(text):
     return {Decimal(n).normalize() for n in _NUMBER.findall(str(text or "").replace(",", ""))}
 
 
-def match_keywords(name):
-    """(keywords, sizes) of a BOQ line name, after BOQ_TERMS."""
+def boq_wording(name):
+    """A BOQ line name in the words price names use (BOQ_TERMS)."""
     text = str(name or "")
-    sizes = _numbers(text)
     for pattern, replacement in BOQ_TERMS:
         text = pattern.sub(replacement, text)
+    return text.strip()
+
+
+def match_keywords(name):
+    """(keywords, sizes) of a BOQ line name, after BOQ_TERMS."""
+    sizes = _numbers(name)
+    text = boq_wording(name)
     stop = {normalize(w) for w in MATCH_STOPWORDS}
     words = [normalize(w) for w in _WORD.findall(text)]
     return [w for w in words if len(w) >= 2 and w not in stop], sizes
