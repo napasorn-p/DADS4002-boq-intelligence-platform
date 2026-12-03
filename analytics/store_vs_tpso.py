@@ -213,6 +213,31 @@ def chart(result, fig):
     draw_chart(fig, result["chart_data"])
 
 
+LABEL_WIDTH = 26  # characters on the first line of a y-axis label
+
+
+def chart_label(p):
+    """Two-line y-axis label: the name, then its sizes in brackets and the store unit.
+
+    "ปูนซีเมนต์ปอร์ตแลนด์โครงสร้าง (50 กก.)", ถุง -> "ปูนซีเมนต์ปอร์ตแลนด์โครงสร้าง\n(50 กก.) · ถุง".
+    A first line that is still long moves its last words (at a space, never inside a
+    word, not between a number and its unit) to the second line. " *" marks a unit taken as 1 piece = 1 piece.
+    """
+    name = " ".join(p["item_name"].split())
+    head, tail = name, ""
+    while head.endswith(")") and "(" in head:
+        cut = head.rindex("(")
+        head, tail = head[:cut].rstrip(), (head[cut:] + " " + tail).strip()
+    if len(head) > LABEL_WIDTH and " " in head:
+        # not right after a number: "3 นิ้ว", "10 ปี" stay together
+        spaces = [i for i, ch in enumerate(head) if ch == " " and not head[i - 1].isdigit()]
+        spaces = spaces or [i for i, ch in enumerate(head) if ch == " "]
+        cut = max([i for i in spaces if i <= LABEL_WIDTH] or [spaces[0]])
+        head, tail = head[:cut], (head[cut + 1:] + " " + tail).strip()
+    second = (tail + " · " if tail else "") + p["unit"] + (" *" if p["assumed"] else "")
+    return head + "\n" + second
+
+
 def draw_chart(fig, data, title=None):
     """Benchmark dot plot. Returns [(collection, [pair, ...])] for hover."""
     pairs = data["pairs"]
@@ -226,9 +251,8 @@ def draw_chart(fig, data, title=None):
         top_gap[p["item_id"]] = max(top_gap.get(p["item_id"], -1e9), float(p["gap_pct"]))
     order = sorted(top_gap, key=lambda i: top_gap[i])
     y = {item: n for n, item in enumerate(order)}
-    names = {p["item_id"]: f"{p['item_name']} ({p['unit']})" + (" *" if p["assumed"] else "")
-             for p in pairs}
-    fig.set_size_inches(10, max(2.6, 0.46 * len(order) + 1.5) + (0.3 if title else 0))
+    names = {p["item_id"]: chart_label(p) for p in pairs}
+    fig.set_size_inches(10, max(2.6, 0.56 * len(order) + 1.5) + (0.3 if title else 0))
     gaps = [float(p["gap_pct"]) for p in pairs]
     low, high = min(gaps + [0.0]), max(gaps + [0.0])
     pad = max(4.0, (high - low) * 0.07)
@@ -253,7 +277,7 @@ def draw_chart(fig, data, title=None):
     ax.set_xlabel("% เทียบราคากลาง สนค. +VAT  (ติดลบ = ร้านถูกกว่าราคากลาง)", color=MUTED)
     style_axes(ax)
     ax.grid(False, axis="y")
-    ax.tick_params(axis="y", labelcolor=TEXT)
+    ax.tick_params(axis="y", labelcolor=TEXT, labelsize=9)
     if title:
         ax.set_title(title, loc="left", fontsize=12, color=TEXT, pad=10)
     bottom_legend(fig, ax)
