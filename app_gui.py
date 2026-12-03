@@ -70,7 +70,6 @@ THAI_FONTS = ("IBM Plex Sans Thai", "Leelawadee UI", "Leelawadee", "Tahoma", "No
 THAI_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.",
                "ต.ค.", "พ.ย.", "ธ.ค.")
 SEARCH_LIMIT = 8            # search results shown at first; "แสดงเพิ่ม" adds this many more
-MIN_ROWS = 30  # rows each table should have (course brief 5c)
 FONT = {}  # filled in App._setup_fonts (fonts need a Tk window first)
 
 
@@ -309,7 +308,6 @@ class App(tk.Tk):
         self._search_job = None
         self.search_limit = SEARCH_LIMIT
         self._build_header()
-        self._build_status_bar()
         self.pages = {"input": ScrollPage(self), "insight": ScrollPage(self),
                       "reports": ScrollPage(self)}
         self._build_input_page(self.pages["input"].body)
@@ -363,26 +361,6 @@ class App(tk.Tk):
                  relief="flat", highlightthickness=1, highlightbackground=C["input"],
                  highlightcolor=C["navy"]).pack(side="right", padx=(6, 28), ipady=3)
         label(bar_frame, "ผู้บันทึก", "base", "muted").pack(side="right")
-
-    def _build_status_bar(self):
-        """Row counts of every table, at the bottom of the window."""
-        holder = tk.Frame(self, bg=C["card"])
-        holder.pack(side="bottom", fill="x")
-        tk.Frame(holder, bg=C["border"], height=1).pack(fill="x")
-        self.status_bar = label(holder, "", "small", "muted", padx=24, pady=6)
-        self.status_bar.pack(fill="x")
-
-    def refresh_status(self):
-        try:
-            counts = db.table_counts()
-        except Exception:  # a status line must never interrupt the user
-            log.exception("table_counts failed")
-            return
-        parts = [f"{table} {count:,}" + ("  (ต่ำกว่า 30)" if count < MIN_ROWS else "")
-                 for table, count in counts.items()]
-        low = any(count < MIN_ROWS for count in counts.values())
-        self.status_bar.configure(text="ข้อมูลในฐาน:  " + "   ·   ".join(parts),
-                                  fg=C["orange_text"] if low else C["muted"])
 
     def _build_input_page(self, body):
         head = tk.Frame(body, bg=C["bg"])
@@ -572,7 +550,6 @@ class App(tk.Tk):
             lines = result if isinstance(result, list) else []
         self.lines = lines
         self.render_input()
-        self.refresh_status()
         if self.tab == "insight":
             self.render_insight()
 

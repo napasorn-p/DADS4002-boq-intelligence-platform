@@ -445,14 +445,13 @@ class BenchmarkView(SectionView):
     tabs = (("overview", "ภาพรวมเทียบราคากลาง"), ("details", "รายละเอียดราคา"))
 
     def refresh(self):
-        self.state.setdefault("only_over", False)
+        self.state.setdefault("only_above", False)
         super().refresh()
 
     def draw_legend(self, frame):
         self.data["stores_shown"] = [s["store"] for s in self.data["stores"]]
         super().draw_legend(frame)
-        for color, text in ((GREEN_BG, "ถูกกว่าราคากลาง"),
-                            (RED_BG, f"แพงกว่าเกณฑ์ +{self.data['threshold']:g}%")):
+        for color, text in ((GREEN_BG, "ถูกกว่าราคากลาง"), (RED_BG, "แพงกว่าราคากลาง")):
             tk.Label(frame, text="    ", bg=color).pack(side="left")
             label(frame, f" {text}", "small", "muted").pack(side="left", padx=(0, 14))
 
@@ -462,7 +461,9 @@ class BenchmarkView(SectionView):
                     f"ราคากลาง สนค. +VAT: {money(p['ref_price'])} บาท\n"
                     f"ราคาร้าน: {money(p['store_price'])} บาท\n"
                     f"ส่วนต่าง: {signed(p['diff'], ' บาท')} ({signed(p['gap_pct'])})\n"
-                    f"สถานะ: {p['status']}" + (f"\nหมายเหตุ: {p['note']}" if p["note"] else ""))
+                    f"สถานะ: {p['status']}"
+                    + (f"\nแปลงหน่วย: {store_vs_tpso.conversion_text(p)}" if p["converted"] else "")
+                    + (f"\nหมายเหตุ: {p['note']}" if p["note"] else ""))
         self.embed_chart(text)
 
     COLUMNS = [{"title": "วัสดุ"}, {"title": "ร้าน", "width": 104},
@@ -472,41 +473,44 @@ class BenchmarkView(SectionView):
                {"title": "ส่วนต่าง (บาท)", "width": 96, "align": "e",
                 "fmt": lambda v: signed(v, "")},
                {"title": "ส่วนต่าง %", "width": 86, "align": "e", "fmt": signed},
-               {"title": "สถานะ", "width": 118}]
-    STATUS_FILL = {"เกินเกณฑ์": (RED_BG, "#B42318", True),
-                   "ต่ำกว่าราคากลาง": (GREEN_BG, "#11766E", False)}
+               {"title": "สถานะ", "width": 118}, {"title": "การแปลงหน่วย", "width": 190}]
+    STATUS_FILL = {store_vs_tpso.ABOVE: (RED_BG, "#B42318", True),
+                   store_vs_tpso.BELOW: (GREEN_BG, "#11766E", False)}
 
     def draw_details(self):
         controls = tk.Frame(self.content, bg=C["card"])
         controls.pack(fill="x", pady=(0, 8))
-        var = tk.BooleanVar(self.app, value=self.state["only_over"])
-        tk.Checkbutton(controls, text=f"แสดงเฉพาะคู่ที่เกินเกณฑ์ +{self.data['threshold']:g}%",
+        var = tk.BooleanVar(self.app, value=self.state["only_above"])
+        tk.Checkbutton(controls, text="แสดงเฉพาะคู่ที่แพงกว่าราคากลาง",
                        variable=var, bg=C["card"], font=FONT["small"], fg=C["text"],
                        activebackground=C["card"], highlightthickness=0,
-                       command=lambda: (self.state.__setitem__("only_over", var.get()),
+                       command=lambda: (self.state.__setitem__("only_above", var.get()),
                                         self.show_tab("details"))).pack(side="left")
-        pairs = store_vs_tpso.detail_rows(self.data, self.state["only_over"])
+        pairs = store_vs_tpso.detail_rows(self.data, self.state["only_above"])
         label(controls, f"แสดง {len(pairs)} จาก {len(self.data['pairs'])} คู่ · คลิกหัวตารางเพื่อเรียง",
               "small", "muted").pack(side="right")
         rows = [[p["item_name"], p["store_name"], p["unit"], p["ref_price"], p["store_price"],
-                 p["diff"], p["gap_pct"], p["status"], p] for p in pairs]
+                 p["diff"], p["gap_pct"], p["status"], store_vs_tpso.conversion_text(p), p]
+                for p in pairs]
         self.table(self.content, self.COLUMNS, rows, sort=(6, True),
                    style=lambda row, col: self.STATUS_FILL.get(row[7]) if col == 7 else None,
-                   hover=lambda row: self._hover_row(row[8]))
+                   hover=lambda row: self._hover_row(row[9]))
 
     def _hover_row(self, p):
         return (f"{p['item_name']} · {p['store_name']}\nราคากลาง สนค. ที่ใช้: {p['ref_name']}"
+                f" ({money(p['ref_ex_vat'])} บาท/{p['ref_unit']} ก่อน VAT)"
+                + (f"\nแปลงหน่วย: {store_vs_tpso.conversion_text(p)}" if p["converted"] else "")
                 + (f"\nหมายเหตุราคาร้าน: {p['note']}" if p["note"] else ""))
 
     def overview_csv(self):
         return store_vs_tpso.overview_table(self.data)
 
     def details_csv(self):
-        return store_vs_tpso.detail_table(self.data, self.state["only_over"])
+        return store_vs_tpso.detail_table(self.data, self.state["only_above"])
 
     def details_picture(self):
-        columns, rows = store_vs_tpso.detail_table(self.data, self.state["only_over"])
-        columns, rows = columns[:8], [r[:8] for r in rows]
+        columns, rows = store_vs_tpso.detail_table(self.data, self.state["only_above"])
+        columns, rows = columns[:9], [r[:9] for r in rows]
         fills = {(r, 7): self.STATUS_FILL[row[7]][:2] for r, row in enumerate(rows)
                  if row[7] in self.STATUS_FILL}
         return columns, rows, fills
