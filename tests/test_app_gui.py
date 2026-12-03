@@ -148,5 +148,63 @@ class AppGuiImportTest(unittest.TestCase):
                 self.assertNotIn(first, app_gui.JOINS_PREVIOUS)
         self.assertEqual(app_gui.keep_marks_together("สั้น"), "สั้น", "short lines unchanged")
 
+    def test_chart_keeps_its_height_after_a_filter_change(self):
+        """A new chart first gets the old (shorter) chart's room on a scaled screen;
+        embed_figure asks for its own height again and refits the figure."""
+        import sys
+        import types
+        import app_gui
+        from matplotlib.figure import Figure
+
+        class Widget:
+            def __init__(self):
+                self.binds, self.height, self.width = {}, 374, 1000  # the old chart's room
+            def bind(self, event, handler, add=None):
+                self.binds.setdefault(event, []).append(handler)
+            def after_idle(self, job):
+                job()
+            def winfo_exists(self):
+                return True
+            def winfo_height(self):
+                return self.height
+            def winfo_width(self):
+                return self.width
+            def configure(self, height):
+                self.height = height  # pack gives it the room asked for
+                for handler in self.binds.get("<Configure>", []):
+                    handler(None)
+            def pack(self, **_):
+                pass
+
+        class Canvas:
+            def __init__(self, figure, master):
+                self.figure, self.widget = figure, Widget()
+            def get_tk_widget(self):
+                return self.widget
+            def draw(self):
+                pass
+            def resize(self, event):  # what matplotlib does on <Configure>
+                self.figure.set_size_inches(event.width / self.figure.dpi,
+                                            event.height / self.figure.dpi, forward=False)
+
+        backend = types.ModuleType("matplotlib.backends.backend_tkagg")
+        backend.FigureCanvasTkAgg = Canvas
+        saved = sys.modules.get(backend.__name__)
+        sys.modules[backend.__name__] = backend
+        try:
+            figure = Figure(figsize=(10, 12.7), dpi=100)
+            canvas = app_gui.embed_figure(figure, None, fill="x")
+            figure.dpi = 125  # Windows at 125%: matplotlib then fits the figure to 374 px
+            canvas.resize(types.SimpleNamespace(width=1000, height=374))
+            for handler in canvas.widget.binds["<Map>"]:
+                handler(None)
+        finally:
+            if saved is None:
+                del sys.modules[backend.__name__]
+            else:
+                sys.modules[backend.__name__] = saved
+        self.assertEqual(canvas.widget.height, round(12.7 * 125))
+        self.assertAlmostEqual(figure.get_size_inches()[1], 12.7, places=2)
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ from tkinter import font as tkfont
 import analytics
 from analytics import search_match, store_vs_tpso
 from analytics.section_charts import draw_table, format_value
-from app_gui import C, FONT, Btn, card, clear, label, para, wrap_text
+from app_gui import C, FONT, Btn, card, clear, embed_figure, label, para, wrap_text
 from coverage_view import Tooltip
 from logger import get_logger
 
@@ -341,16 +341,14 @@ class SectionView:
     def embed_chart(self, hover_text):
         """Draw the overview chart in the window; hover_text(target) -> tooltip text."""
         try:
-            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg  # noqa: F401
             figure = analytics.new_figure()
         except ImportError:
             para(self.content, "ติดตั้ง matplotlib เพื่อดูกราฟ: pip install -r requirements.txt",
                  "base", "muted").pack(fill="x")
             return
         targets = self.module.draw_chart(figure, self.data)
-        canvas = FigureCanvasTkAgg(figure, master=self.content)
-        canvas.draw()
-        canvas.get_tk_widget().pack(fill="x")
+        canvas = embed_figure(figure, self.content, fill="x")
 
         def on_move(event):
             gui = getattr(event, "guiEvent", None)

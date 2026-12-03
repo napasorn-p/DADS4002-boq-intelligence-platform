@@ -200,6 +200,37 @@ def wrap_text(text, font, width):
     return "\n".join(keep_marks_together(line) for line in lines)
 
 
+def embed_figure(figure, master, **pack):
+    """Show a matplotlib figure in the window at the height it was drawn for.
+
+    On a scaled Windows screen (e.g. 125%) matplotlib resizes a new chart, as soon as it
+    appears, to the height its widget has at that moment, which after a filter change
+    can still be the old chart's height: a 20-row chart squeezed into 4 rows of room.
+    keep_height() asks for the right height again and redraws the figure to fit it.
+    """
+    from types import SimpleNamespace
+    from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+    height = figure.get_size_inches()[1]
+    canvas = FigureCanvasTkAgg(figure, master=master)
+    widget = canvas.get_tk_widget()
+
+    def keep_height():
+        if not widget.winfo_exists():
+            return
+        want = round(height * figure.dpi)  # dpi includes the screen scaling
+        if abs(widget.winfo_height() - want) > 1:
+            widget.configure(height=want)  # <Configure> follows, then this runs again
+        elif abs(figure.get_size_inches()[1] - height) > 0.02:
+            canvas.resize(SimpleNamespace(width=widget.winfo_width(),
+                                          height=widget.winfo_height()))
+
+    for event in ("<Map>", "<Configure>"):
+        widget.bind(event, lambda _e: widget.after_idle(keep_height), add="+")
+    canvas.draw()
+    widget.pack(**pack)
+    return canvas
+
+
 def para(parent, text, font="base", fg="muted", bg="card", **kwargs):
     """A label that wraps to the width it is given. Change its text with set_text()."""
     widget = label(parent, text, font, fg, bg, **kwargs)
@@ -1379,7 +1410,7 @@ class App(tk.Tk):
             figure = analytics.draw_chart(report, result)
             if figure is None:
                 return
-            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg  # noqa: F401
         except ImportError:
             para(content, "ติดตั้ง matplotlib เพื่อดูกราฟ: pip install -r requirements.txt",
                  "base", "muted").pack(fill="x", pady=(0, 8))
@@ -1390,9 +1421,7 @@ class App(tk.Tk):
                  "orange_text").pack(fill="x", pady=(0, 8))
             return
         self.report_figures[report.get("title")] = figure
-        canvas = FigureCanvasTkAgg(figure, master=content)
-        canvas.draw()
-        canvas.get_tk_widget().pack(fill="x", pady=(0, 10))
+        embed_figure(figure, content, fill="x", pady=(0, 10))
 
     def _draw_report(self, content, report, result):
         clear(content)
