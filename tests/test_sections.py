@@ -57,6 +57,27 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(store.split(" / "), [s["store"] for s in data["lowest"]])
         self.assertTrue(all(averages[s] == best for s in store.split(" / ")))
 
+    def test_chart_labels_have_two_lines(self):
+        data = store_vs_tpso.dataset()
+        for p in data["pairs"]:
+            label = store_vs_tpso.chart_label(p)
+            first, second = label.split("\n")
+            self.assertTrue(first and second, label)
+            suffix = p["unit"] + (" *" if p["assumed"] else "")
+            self.assertTrue(second.endswith(suffix), label)
+            back = (first + " " + second[:-len(suffix)].removesuffix(" · ")).strip()
+            self.assertEqual(back, " ".join(p["item_name"].split()), "no word split")
+            self.assertLessEqual(len(first), 40, label)
+        cement = {"item_name": "ปูนซีเมนต์ปอร์ตแลนด์โครงสร้าง (50 กก.)", "unit": "ถุง",
+                  "assumed": False}
+        self.assertEqual(store_vs_tpso.chart_label(cement),
+                         "ปูนซีเมนต์ปอร์ตแลนด์โครงสร้าง\n(50 กก.) · ถุง")
+        paint = {"item_name": "สีทาภายนอก กึ่งเงา เกรด 10 ปี (5 แกลลอน)", "unit": "ถัง",
+                 "assumed": True}
+        self.assertEqual(store_vs_tpso.chart_label(paint),
+                         "สีทาภายนอก กึ่งเงา เกรด\n10 ปี (5 แกลลอน) · ถัง *",
+                         "a number stays with its unit")
+
     def test_no_threshold_left(self):
         self.assertFalse(hasattr(store_vs_tpso, "THRESHOLDS"))
         self.assertEqual([f["key"] for f in store_vs_tpso.filters()], ["store", "category"])

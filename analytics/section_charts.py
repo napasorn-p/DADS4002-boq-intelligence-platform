@@ -11,7 +11,9 @@ def bottom_legend(fig, ax, handles=None, labels=None, ncol=6):
     if handles:
         fig.legend(handles, labels, loc="lower left", ncol=ncol, frameon=False, fontsize=9,
                    bbox_to_anchor=(0.01, 0.0))
-    fig.tight_layout(rect=(0, (0.38 if handles else 0.05) / height, 1, 1))
+    # a layout engine, not a one-off tight_layout: the margins are worked out again on
+    # every draw, e.g. after the window resizes the figure or with a wider Thai font
+    fig.set_layout_engine("tight", rect=(0, (0.38 if handles else 0.05) / height, 1, 1))
 
 
 def draw_table(fig, columns, rows, title=None, widths=None, fills=None):
