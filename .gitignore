@@ -15,3 +15,6 @@ exports/
 
 # Jupyter
 .ipynb_checkpoints/
+
+# submission files for Teams (names, student IDs, photos): never pushed
+submission/
