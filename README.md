@@ -114,6 +114,10 @@ python main.py
 
 โค้ดแยกเป็น 3 ส่วน: `boq_store.py` (ตรวจข้อมูล + เพิ่ม/แก้/ลบ, มี test), `boq_pricing.py` (หาราคาถูกสุดต่อรายการ + ค้นหาวัสดุ + ตัวเลขผลวิเคราะห์ อ่านอย่างเดียว, มี test) และ `app_gui.py` (หน้าต่างเท่านั้น ไม่มี SQL) ทุกการเพิ่ม/แก้/ลบถูกบันทึกลง `logs/app.log` ด้วย (เกณฑ์ข้อ 5b)
 
+## สาธิต CRUD กับฐานข้อมูล (`notebooks/crud_demo.ipynb`)
+
+เปิดไฟล์บน GitHub หรือใน VS Code/Jupyter ดูผลได้ทันที: เชื่อมต่อ → โครงสร้างตาราง → Create (`create_batch`, `add_line`) → Read (`list_lines`, `priced_lines`) → Update (`update_line`, `link_product`, `rename_batch`) → ตรวจค่าก่อนบันทึก → Delete (`delete_line`, `delete_batch` + ON DELETE CASCADE) → ตารางราคา (อ่านอย่างเดียว) → จำนวนแถวกลับเท่าเดิม ทุกขั้นแสดง SQL ที่ฟังก์ชันใน `boq_store.py` รัน และ `SELECT` ยืนยันผลในฐานข้อมูลจริง รันใหม่ได้ใน Jupyter (ต้องมีฐานข้อมูลและ `.env`) หรือ `python scripts/build_crud_notebook.py notebooks/crud_demo.ipynb` เพื่อสร้างผลลัพธ์ใหม่
+
 ## เพิ่มรายงาน insight ของตัวเอง (`analytics/`)
 
 เกณฑ์ข้อ 5e: insight อย่างน้อย 1 ประเด็นต่อคน วิเคราะห์ด้วย SQL เป็นหลัก
@@ -162,6 +166,8 @@ templates/            boq_input_template.xlsx / .csv = แม่แบบไฟ�
 docs/                 ER diagram (png, Workbench model) และคำอธิบาย
 legacy/               โค้ดร่างแรกสำหรับ schema เก่า: ใช้อ้างอิง/คัดลอก ไม่ได้ถูกเรียก
 scripts/setup_db.sh   เปิด MySQL + import dump + สร้าง .env (Codespaces / Linux)
+notebooks/crud_demo.ipynb  สาธิต CRUD กับฐานข้อมูลทีละขั้น (เรียกฟังก์ชันเดียวกับหน้าต่าง) มีผลลัพธ์บันทึกไว้แล้ว
+scripts/build_crud_notebook.py  สร้างและรัน notebook ข้างบนใหม่ (บันทึกผลลัพธ์ ไม่ต้องติดตั้ง Jupyter)
 tests/                python -m unittest -v
 .devcontainer/        ตั้งค่า Codespaces อัตโนมัติ
 .github/workflows/    รัน test ทุก pull request
