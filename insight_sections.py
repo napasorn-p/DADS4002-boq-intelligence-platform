@@ -2,7 +2,7 @@
 
 Drawn by app_gui for reports registered with "view": "section". Same layout as
 the coverage screen: title + export buttons, filters, 3 KPI cards, two tabs (overview / details),
-the chart or a table, a short insight, then the legend.
+the chart or a table, then a short insight.
 All numbers come from the report's own module in analytics/ (dataset(), kpis(),
 insight(), draw_chart() and its tables), so every part uses the same data.
 """
@@ -15,7 +15,6 @@ from tkinter import font as tkfont
 
 import analytics
 from analytics import search_match, store_vs_tpso
-from analytics.common import store_color
 from analytics.section_charts import draw_table, format_value
 from app_gui import C, FONT, Btn, card, clear, label, para, wrap_text
 from coverage_view import Tooltip
@@ -281,8 +280,6 @@ class SectionView:
         self.content.pack(fill="x")
         self.insight = para(box, "", "base", "text")
         self.insight.pack(fill="x", pady=(10, 0))
-        self.legend = tk.Frame(box, bg=C["card"])
-        self.legend.pack(fill="x", pady=(8, 0))
 
     # ----- filters -----
 
@@ -328,15 +325,7 @@ class SectionView:
                             else self.text_font)
             unit.configure(text=note)
         self.insight.set_text(self.module.insight(data))
-        clear(self.legend)
-        self.draw_legend(self.legend)
         self.show_tab(self.state["tab"])
-
-    def draw_legend(self, frame):
-        """Store colours (sections 1 and 2)."""
-        for store in self.data.get("stores_shown", []):
-            tk.Label(frame, text="  ", bg=store_color(store)).pack(side="left")
-            label(frame, f" {store}", "small", "muted").pack(side="left", padx=(0, 14))
 
     # ----- tabs -----
 
@@ -442,13 +431,6 @@ class BenchmarkView(SectionView):
         self.state.setdefault("only_above", False)
         super().refresh()
 
-    def draw_legend(self, frame):
-        self.data["stores_shown"] = [s["store"] for s in self.data["stores"]]
-        super().draw_legend(frame)
-        for color, text in ((GREEN_BG, "ถูกกว่าราคากลาง"), (RED_BG, "แพงกว่าราคากลาง")):
-            tk.Label(frame, text="    ", bg=color).pack(side="left")
-            label(frame, f" {text}", "small", "muted").pack(side="left", padx=(0, 14))
-
     def draw_overview(self):
         def text(p):
             return (f"{p['item_name']}\nร้าน: {p['store_name']} · หน่วย: {p['unit']}\n"
@@ -524,11 +506,6 @@ class SearchView(SectionView):
     def refresh(self):
         self.state["cache"] = {}  # BOQ lines change while the program runs
         super().refresh()
-
-    def draw_legend(self, frame):
-        for level in search_match.LEVELS:
-            tk.Label(frame, text="    ", bg=search_match.LEVEL_COLORS[level]).pack(side="left")
-            label(frame, f" {level}", "small", "muted").pack(side="left", padx=(0, 14))
 
     def draw_overview(self):
         def text(info):
