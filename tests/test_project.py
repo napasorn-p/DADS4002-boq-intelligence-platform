@@ -83,6 +83,29 @@ class DumpFileTest(unittest.TestCase):
         self.assertLess(drop, text.find("DROP TABLE IF EXISTS `master_product`"))
 
 
+class EnvFileTest(unittest.TestCase):
+    def test_env_file_wins_over_os_variables(self):
+        """A DB_USER left in the operating system must not hide the one in .env."""
+        import importlib
+        import os
+        import db
+        if not db.ENV_FILE.exists():
+            self.skipTest("no .env on this computer")
+        from dotenv import dotenv_values
+        wanted = dotenv_values(db.ENV_FILE).get("DB_USER")
+        old = os.environ.get("DB_USER")
+        os.environ["DB_USER"] = "someone_else_from_the_os"
+        try:
+            importlib.reload(db)
+            self.assertEqual(os.environ["DB_USER"], wanted)
+        finally:
+            if old is None:
+                os.environ.pop("DB_USER", None)
+            else:
+                os.environ["DB_USER"] = old
+            importlib.reload(db)
+
+
 class MainTest(unittest.TestCase):
     """main.py is the only entry point: it checks the database, then opens the window."""
 
