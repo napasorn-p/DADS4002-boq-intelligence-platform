@@ -124,5 +124,29 @@ class AppGuiImportTest(unittest.TestCase):
                 self.assertNotIn(line[0], app_gui.JOINS_PREVIOUS, (width, line))
 
 
+    def test_long_lines_keep_thai_marks_with_their_letter(self):
+        """Tk on Windows draws a line in pieces of about 200 bytes; a piece must never
+        start with a vowel or tone mark (it would show apart: "เส ้น")."""
+        import app_gui
+
+        def pieces(line):  # the first character of each piece, as Tk cuts them
+            firsts, start, used = [], 0, 0
+            for i, char in enumerate(line):
+                if used - start > app_gui.TK_CHUNK_BYTES:
+                    firsts.append(char)
+                    start = used
+                used += len(char.encode("utf-8"))
+            return firsts
+
+        line = ("หน่วย: ราคากลางแปลงเป็นหน่วยที่ร้านขาย 3 วัสดุ (เช่น ถุง 50 กก. = 0.05 ตัน, "
+                "เหล็กเส้นตามน้ำหนัก มอก., คิว = ลบ.ม.) ดูวิธีแปลงในตารางหรือเมื่อชี้ที่จุด * =")
+        self.assertIn("้", pieces(line), "the line from the screen: cut before a tone mark")
+        for text in (line, line * 3, "ผู้" * 200, "อยู่ใน" * 150):
+            fixed = app_gui.keep_marks_together(text)
+            self.assertEqual(fixed.replace(app_gui.ZWSP, ""), text)
+            for first in pieces(fixed):
+                self.assertNotIn(first, app_gui.JOINS_PREVIOUS)
+        self.assertEqual(app_gui.keep_marks_together("สั้น"), "สั้น", "short lines unchanged")
+
 if __name__ == "__main__":
     unittest.main()

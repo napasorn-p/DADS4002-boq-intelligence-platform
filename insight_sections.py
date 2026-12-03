@@ -2,9 +2,9 @@
 
 Drawn by app_gui for reports registered with "view": "section". Same layout as
 the coverage screen: title + export buttons, filters, 3 KPI cards, two tabs (overview / details),
-the chart or a table, a short insight, then legend, data source and limitations.
+the chart or a table, a short insight, then the legend.
 All numbers come from the report's own module in analytics/ (dataset(), kpis(),
-insight(), footer(), draw_chart() and its tables), so every part uses the same data.
+insight(), draw_chart() and its tables), so every part uses the same data.
 """
 
 import csv
@@ -283,8 +283,6 @@ class SectionView:
         self.insight.pack(fill="x", pady=(10, 0))
         self.legend = tk.Frame(box, bg=C["card"])
         self.legend.pack(fill="x", pady=(8, 0))
-        self.footer = tk.Frame(box, bg=C["card"])
-        self.footer.pack(fill="x", pady=(4, 0))
 
     # ----- filters -----
 
@@ -332,10 +330,6 @@ class SectionView:
         self.insight.set_text(self.module.insight(data))
         clear(self.legend)
         self.draw_legend(self.legend)
-        clear(self.footer)
-        for line in self.module.footer(data):
-            if line:
-                para(self.footer, line, "small", "muted").pack(fill="x")
         self.show_tab(self.state["tab"])
 
     def draw_legend(self, frame):

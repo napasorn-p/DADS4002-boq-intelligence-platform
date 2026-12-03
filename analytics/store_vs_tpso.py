@@ -28,7 +28,7 @@ from db import TPSO_PRICES_SQL, query
 GREEN_BG, RED_BG = "#E7F5EF", "#FDECEC"
 ABOVE, BELOW, EQUAL = "แพงกว่าราคากลาง", "ต่ำกว่าราคากลาง", "เท่าราคากลาง"
 CENT = Decimal("0.01")
-# materials not compared although their units convert, with the reason (footer)
+# materials not compared although their units convert, with the reason
 EXCLUDED = {9: "อิฐมอญ: อิฐของร้านกับของ สนค. เป็นคนละชนิด"}
 
 # the store record and the TPSO record kept for each material (see the module doc)
@@ -147,19 +147,6 @@ def insight(data):
             text += " แต่แต่ละร้านเทียบได้จำนวนวัสดุไม่เท่ากัน จึงไม่ใช่ข้อสรุปว่าถูกที่สุดโดยรวม"
         parts.append(text)
     return " · ".join(parts)
-
-
-def footer(data):
-    skipped = "; ".join(f"{name} ({why})" for name, why in data["skipped"].values())
-    return [
-        "แหล่งข้อมูล: ราคากลาง สนค. (ส่วนกลาง) งวด " + ", ".join(data["periods"] or ["-"])
-        + " บวก VAT 7% · ราคาร้านค้ารวม VAT ตามที่บันทึกในฐานข้อมูล",
-        f"หน่วย: ราคากลางแปลงเป็นหน่วยที่ร้านขาย {data['converted']} วัสดุ (เช่น ถุง 50 กก. = 0.05 ตัน, "
-        "เหล็กเส้นตามน้ำหนัก มอก., คิว = ลบ.ม.) ดูวิธีแปลงในตารางหรือเมื่อชี้ที่จุด "
-        "* = ถือว่า 1 ชิ้นเท่ากัน (เช่น 1 ชุด = 1 บาน)"
-        + (f" · ไม่ได้เทียบ: {skipped}" if skipped else ""),
-        "ข้อจำกัด: สินค้าบางคู่ต่างยี่ห้อ/รุ่น/สี ดูหมายเหตุราคาร้านในตารางหรือเมื่อชี้ที่จุด",
-    ]
 
 
 DETAIL_COLUMNS = ["วัสดุ", "ร้าน", "หน่วย", "ราคากลาง สนค. +VAT", "ราคาร้าน", "ส่วนต่าง (บาท)",

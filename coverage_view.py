@@ -18,7 +18,7 @@ from tkinter import font as tkfont
 import analytics
 from analytics import store_coverage as sc
 from analytics.common import ALL
-from app_gui import C, FONT, Btn, card, clear, label, para, wrap_text
+from app_gui import C, FONT, Btn, card, clear, keep_marks_together, label, para, wrap_text
 from logger import get_logger
 
 log = get_logger("coverage_view")
@@ -42,7 +42,8 @@ class Tooltip:
             self.label = tk.Label(self.window, justify="left", bg="#1E293B", fg="#FFFFFF",
                                   font=FONT["small"], padx=10, pady=6)
             self.label.pack()
-        self.label.configure(text=text)
+        self.label.configure(text="\n".join(keep_marks_together(line)
+                                             for line in text.split("\n")))
         self.window.wm_geometry(f"+{x_root + 14}+{y_root + 12}")
         self.window.deiconify()
 
