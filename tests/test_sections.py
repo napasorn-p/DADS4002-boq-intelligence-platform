@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from analytics import store_vs_tpso
 from analytics.common import ALL
+from boq_pricing import convert_unit
 from db import TPSO_PRICES, query
 
 VAT = Decimal("1.07")
@@ -14,40 +15,51 @@ VAT = Decimal("1.07")
 class BenchmarkTest(unittest.TestCase):
     """Section 1."""
 
-    def test_pairs_use_same_unit_vat_and_formulas(self):
+    def test_pairs_convert_the_tpso_unit_and_add_vat(self):
         data = store_vs_tpso.dataset()
         self.assertTrue(data["pairs"])
         for p in data["pairs"]:
-            ref = query("SELECT price, unit FROM " + TPSO_PRICES + " WHERE item_id = %s",
+            ref = query("SELECT price, unit, product_name FROM " + TPSO_PRICES
+                        + " WHERE item_id = %s ORDER BY price_period DESC, product_id DESC",
                         (p["item_id"],))[0]
-            self.assertEqual(ref["unit"], p["unit"], "same unit only")
-            self.assertEqual(p["ref_price"], (ref["price"] * VAT).quantize(Decimal("0.01")))
-            self.assertAlmostEqual(float(p["diff"]),
-                                   float(p["store_price"] - ref["price"] * VAT), delta=0.01)
+            factor, how, _ = convert_unit(p["unit"], ref["unit"], p["item_name"],
+                                          ref["product_name"])
+            self.assertEqual(p["converted"], how)
+            self.assertEqual(p["ref_price"],
+                             (ref["price"] * VAT * Decimal(factor)).quantize(Decimal("0.01")))
+            self.assertAlmostEqual(float(p["diff"]), float(p["store_price"] - p["ref_price"]),
+                                   delta=0.01)
             self.assertAlmostEqual(float(p["gap_pct"]),
                                    float(p["diff"]) / float(p["ref_price"]) * 100, delta=0.1)
             self.assertGreater(p["store_price"], 0)
 
-    def test_kpis_match_the_pairs(self):
-        for threshold in store_vs_tpso.THRESHOLDS:
-            data = store_vs_tpso.dataset(threshold=threshold)
-            (_, pairs, _), (_, store, note), (_, over, _) = store_vs_tpso.kpis(data)
-            self.assertEqual(int(pairs), len(data["pairs"]))
-            self.assertEqual(int(over), sum(float(p["gap_pct"]) > float(threshold)
-                                            for p in data["pairs"]))
-            gaps = {}
-            for p in data["pairs"]:
-                gaps.setdefault(p["store_name"], []).append(float(p["gap_pct"]))
-            averages = {s: round(sum(g) / len(g), 1) for s, g in gaps.items()}
-            best = min(averages.values())
-            self.assertEqual(store.split(" / "), [s["store"] for s in data["lowest"]])
-            self.assertTrue(all(averages[s] == best for s in store.split(" / ")))
+    def test_materials_compared(self):
+        data = store_vs_tpso.dataset()
+        self.assertEqual(data["materials"], 20)
+        self.assertGreater(data["converted"], 7, "more than the same-unit materials")
+        ids = {p["item_id"] for p in data["pairs"]}
+        self.assertTrue({1, 9}.isdisjoint(ids), "pile (ต้น vs เมตร) and brick are not compared")
+        self.assertEqual(set(data["skipped"]), {1, 9})
+        per_bag = [p for p in data["pairs"] if p["unit"] == "ถุง" and p["ref_unit"] == "ตัน"]
+        self.assertTrue(per_bag, "cement: a bag in stores, a ton at สนค.")
 
-    def test_threshold_changes_status_not_pairs(self):
-        low, high = store_vs_tpso.dataset(threshold="5"), store_vs_tpso.dataset(threshold="20")
-        self.assertEqual(len(low["pairs"]), len(high["pairs"]))
-        self.assertGreaterEqual(len(low["over"]), len(high["over"]))
-        self.assertTrue(all(p["status"] == "เกินเกณฑ์" for p in high["over"]))
+    def test_kpis_match_the_pairs(self):
+        data = store_vs_tpso.dataset()
+        (_, pairs, _), (_, store, _), (_, above, _) = store_vs_tpso.kpis(data)
+        self.assertEqual(int(pairs), len(data["pairs"]))
+        self.assertEqual(int(above), sum(p["gap_pct"] > 0 for p in data["pairs"]))
+        self.assertTrue(all(p["status"] == store_vs_tpso.ABOVE for p in data["above"]))
+        gaps = {}
+        for p in data["pairs"]:
+            gaps.setdefault(p["store_name"], []).append(float(p["gap_pct"]))
+        averages = {s: round(sum(g) / len(g), 1) for s, g in gaps.items()}
+        best = min(averages.values())
+        self.assertEqual(store.split(" / "), [s["store"] for s in data["lowest"]])
+        self.assertTrue(all(averages[s] == best for s in store.split(" / ")))
+
+    def test_no_threshold_left(self):
+        self.assertFalse(hasattr(store_vs_tpso, "THRESHOLDS"))
+        self.assertEqual([f["key"] for f in store_vs_tpso.filters()], ["store", "category"])
 
     def test_insight_does_not_call_a_store_cheapest(self):
         text = store_vs_tpso.insight(store_vs_tpso.dataset())
@@ -59,8 +71,8 @@ class BenchmarkTest(unittest.TestCase):
         columns, rows = store_vs_tpso.detail_table(data)
         self.assertEqual(len(rows), len(data["pairs"]))
         self.assertEqual(columns[:8], store_vs_tpso.DETAIL_COLUMNS)
-        only = store_vs_tpso.detail_table(data, only_over=True)[1]
-        self.assertEqual(len(only), len(data["over"]))
+        only = store_vs_tpso.detail_table(data, only_above=True)[1]
+        self.assertEqual(len(only), len(data["above"]))
         empty = store_vs_tpso.dataset(store="ไม่มีร้านนี้")
         self.assertEqual(empty["pairs"], [])
         self.assertIn("N/A", store_vs_tpso.kpis(empty)[1][1])

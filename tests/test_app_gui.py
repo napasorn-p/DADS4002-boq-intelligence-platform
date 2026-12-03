@@ -11,7 +11,6 @@ class AppGuiImportTest(unittest.TestCase):
         for name in ("show_tab", "new_batch", "import_csv", "add_product", "save_quantity",
                      "delete_line", "undo_delete", "delete_batch", "toggle_confirm",
                      "render_insight", "render_reports", "export_report", "export_chart",
-                     "refresh_status",
                      "search", "show_more_hits", "store_title", "use_similar", "clear_search"):
             self.assertTrue(callable(getattr(app_gui.App, name)), name)
         self.assertTrue(callable(app_gui.open_window), "main.py opens the window with this")

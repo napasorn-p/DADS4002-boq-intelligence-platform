@@ -35,12 +35,6 @@ class ReportFiltersTest(unittest.TestCase):
             self.assertTrue(rows, run.__module__)
             self.assertEqual({r[0] for r in rows}, {store}, run.__module__)
 
-    def test_threshold_changes_the_note_not_the_rows(self):
-        low, high = result(store_vs_tpso.run, threshold="5"), result(store_vs_tpso.run, threshold="20")
-        self.assertEqual(low["rows"], high["rows"])
-        self.assertIn("5%", low["note"])
-        self.assertIn("20%", high["note"])
-
     def test_filter_options_have_data(self):
         """Report 1 only offers stores and categories that have something to compare."""
         for spec in store_vs_tpso.filters()[:2]:
