@@ -40,7 +40,7 @@ DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน).
 
    รัน `pip install -r requirements.txt` ซ้ำทุกครั้งที่ `requirements.txt` เปลี่ยน (กราฟต้องใช้ matplotlib 3.11 ขึ้นไป รุ่นเก่าวางสระ/วรรณยุกต์ไทยเพี้ยน เช่น "ร ้าน")
 
-4. Import ฐานข้อมูลทีม: Workbench → Server → Data Import → Import from Self-Contained File → เลือก `db/boq_intelligence_dump.sql` → Start Import (ทำใหม่ทุกครั้งที่ dump ใน `db/` เปลี่ยน)
+4. Import ฐานข้อมูลทีม: Workbench → Server → Data Import → Import from Self-Contained File → เลือก `db/boq_intelligence_dump.sql` → Start Import (ทำใหม่ทุกครั้งที่ dump ใน `db/` เปลี่ยน) ช่อง Default Target Schema ไม่มีผล ข้อมูลเข้า schema **`boq_intelligence`** เสมอ (กด 🔄 ที่แผง Schemas แล้วดูที่ `boq_intelligence → Tables` ต้องมี `master_product` 5,498 แถว) ตาราง `user_input_batch` / `user_input_line` ว่างเป็นปกติ โปรแกรมจะเติมเองเมื่อกรอก BOQ
 5. คัดลอก `.env.example` เป็น `.env` แล้วใส่ `DB_USER` / `DB_PASSWORD` ของ MySQL ในเครื่องตัวเอง (`DB_NAME=boq_intelligence`)
 6. รัน `python main.py` หน้าต่างโปรแกรมจะเปิด แถบล่างสุดต้องเห็น `master_product 5,498`
 

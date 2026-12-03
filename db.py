@@ -1,4 +1,4 @@
-"""Database connection helper for the 4-table schema in schema.sql.
+"""Database connection helper for the 5-table schema in schema.sql.
 
 Reads DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME (and optional DB_SSL_CA)
 from .env and opens a MySQL connection. Every module that needs the database
@@ -11,7 +11,10 @@ from pathlib import Path
 import mysql.connector
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+ENV_FILE = Path(__file__).resolve().parent / ".env"
+# override=True: the values in .env win over variables of the same name set in the
+# operating system (e.g. an old DB_USER in Windows), so editing .env is all it takes.
+load_dotenv(ENV_FILE, override=True)
 
 
 def get_connection():

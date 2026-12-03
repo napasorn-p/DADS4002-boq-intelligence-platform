@@ -19,7 +19,7 @@ Users only ever start main.py.
 import sys
 
 import analytics
-from db import get_connection, table_counts
+from db import ENV_FILE, get_connection, table_counts
 from logger import get_logger
 
 log = get_logger("main")
@@ -34,7 +34,9 @@ def check_database():
         get_connection().close()
     except Exception as error:
         log.error("database connection failed: %s", error)
-        return f"{error}\n\n{CONNECTION_HELP}"
+        where = (f"ไฟล์ที่โปรแกรมอ่าน: {ENV_FILE}" if ENV_FILE.exists()
+                 else f"ไม่พบไฟล์ {ENV_FILE} (ชื่อต้องเป็น .env ไม่ใช่ .env.txt)")
+        return f"{error}\n\n{CONNECTION_HELP}\n{where}"
     counts = table_counts()
     log.info("database ok: %s", ", ".join(f"{t}={n}" for t, n in counts.items()))
     return None
