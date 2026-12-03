@@ -146,6 +146,33 @@ def label(parent, text="", font="base", fg="text", bg="card", **kwargs):
 JOINS_PREVIOUS = set("ะัาำิีึืฺุู็่้๊๋์ํ๎ๅๆ")
 
 
+# Tk on Windows draws a line in pieces of about 200 bytes (tkWinFont.c, MultiFontTextOut:
+# "we limit to drawing chunks of 200 bytes"). A piece that starts with a vowel or tone
+# mark draws it apart from its letter ("เส ้น"). A zero-width space before that letter
+# moves the cut in front of the letter; it takes no room on screen.
+TK_CHUNK_BYTES = 200
+ZWSP = "\u200b"
+
+
+def keep_marks_together(line):
+    """line with zero-width spaces added so no Tk drawing piece starts with a mark."""
+    chars = list(line)
+    start, used, i = 0, 0, 0  # start: first char of the current piece; used: its bytes
+    while i < len(chars):
+        if used > TK_CHUNK_BYTES:  # Tk starts a new piece at chars[i]
+            if chars[i] in JOINS_PREVIOUS:
+                base = i
+                while base > start and chars[base] in JOINS_PREVIOUS:
+                    base -= 1
+                chars.insert(base, ZWSP)
+                i, used = start, 0  # measure this piece again
+                continue
+            start, used = i, 0
+        used += len(chars[i].encode("utf-8"))
+        i += 1
+    return "".join(chars)
+
+
 def wrap_text(text, font, width):
     """Break text into lines no wider than width pixels, at spaces where possible and
     otherwise between whole Thai letters (a letter with its vowels and tone marks).
@@ -170,7 +197,7 @@ def wrap_text(text, font, width):
                     line = ""
                 line += char
         lines.append(line)
-    return "\n".join(lines)
+    return "\n".join(keep_marks_together(line) for line in lines)
 
 
 def para(parent, text, font="base", fg="muted", bg="card", **kwargs):
