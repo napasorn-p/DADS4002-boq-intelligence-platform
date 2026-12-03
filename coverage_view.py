@@ -18,7 +18,7 @@ from tkinter import font as tkfont
 import analytics
 from analytics import store_coverage as sc
 from analytics.common import ALL
-from app_gui import C, FONT, Btn, card, clear, keep_marks_together, label, para, wrap_text
+from app_gui import C, FONT, Btn, card, clear, embed_figure, keep_marks_together, label, para, wrap_text
 from logger import get_logger
 
 log = get_logger("coverage_view")
@@ -220,7 +220,7 @@ class CoverageView:
 
     def _draw_store_tab(self):
         try:
-            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg  # noqa: F401
             figure = analytics.new_figure()
         except ImportError:
             para(self.content, "ติดตั้ง matplotlib เพื่อดูกราฟ: pip install -r requirements.txt",
@@ -229,9 +229,7 @@ class CoverageView:
         segments = sc.draw_store_chart(figure, self.data)
         figure.tight_layout()
         self.figure = figure
-        canvas = FigureCanvasTkAgg(figure, master=self.content)
-        canvas.draw()
-        canvas.get_tk_widget().pack(fill="x")
+        canvas = embed_figure(figure, self.content, fill="x")
 
         def hit(event):
             for patch, info in segments:
