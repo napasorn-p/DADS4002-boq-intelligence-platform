@@ -19,7 +19,7 @@ DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน).
 
 **ทางที่ 2: เครื่องตัวเอง (MySQL Workbench)**
 
-1. ติดตั้ง [Git](https://git-scm.com/downloads), [Python 3.10+](https://www.python.org/downloads/) (Windows: ติ๊ก "Add Python to PATH") และ [MySQL 8 + Workbench](https://dev.mysql.com/downloads/)
+1. ติดตั้ง [Git](https://git-scm.com/downloads), [Python 3.11+](https://www.python.org/downloads/) (Windows: ติ๊ก "Add python.exe to PATH"; matplotlib/pandas รุ่นที่ใช้ต้องการ 3.11 ขึ้นไป) และ [MySQL 8 + Workbench](https://dev.mysql.com/downloads/)
 2. Clone โปรเจคแล้วเข้าโฟลเดอร์:
 
    ```bash
@@ -27,7 +27,9 @@ DADS 4002 Programming Project 1/2569 (Python + MySQL, กลุ่ม 3 คน).
    cd DADS4002-boq-intelligence-platform
    ```
 
-3. สร้าง virtual environment แล้วติดตั้งไลบรารี:
+3. **วิธีง่าย: ดับเบิลคลิก `run_app.bat` (Windows) หรือ `run_app.command` (macOS)** แทนข้อ 3, 5 และ 6 รอบแรกสคริปต์สร้าง `.venv` ติดตั้ง `requirements.txt` และสร้าง `.env` จาก `.env.example` แล้วเปิดให้แก้ (ใส่ `DB_USER` / `DB_PASSWORD` บันทึก แล้วดับเบิลคลิกอีกครั้ง) รอบต่อไปเปิดหน้าต่างโปรแกรมทันที และติดตั้งไลบรารีใหม่เองเมื่อ `requirements.txt` เปลี่ยน (ยังต้อง import ฐานข้อมูลตามข้อ 4 เอง) บน macOS ถ้าดับเบิลคลิกแล้วขึ้นว่าไม่รู้จักผู้พัฒนา ให้คลิกขวา → Open ครั้งแรก
+
+   หรือทำเองทีละขั้น: สร้าง virtual environment แล้วติดตั้งไลบรารี:
 
    ```bash
    python -m venv .venv
@@ -166,6 +168,7 @@ templates/            boq_input_template.xlsx / .csv = แม่แบบไฟ�
 docs/                 ER diagram (png, Workbench model) และคำอธิบาย
 legacy/               โค้ดร่างแรกสำหรับ schema เก่า: ใช้อ้างอิง/คัดลอก ไม่ได้ถูกเรียก
 scripts/setup_db.sh   เปิด MySQL + import dump + สร้าง .env (Codespaces / Linux)
+run_app.bat / run_app.command  ดับเบิลคลิกเพื่อเปิดโปรแกรม (สร้าง .venv, ติดตั้งไลบรารี, สร้าง .env รอบแรก)
 notebooks/crud_demo.ipynb  สาธิต CRUD กับฐานข้อมูลทีละขั้น (เรียกฟังก์ชันเดียวกับหน้าต่าง) มีผลลัพธ์บันทึกไว้แล้ว
 scripts/build_crud_notebook.py  สร้างและรัน notebook ข้างบนใหม่ (บันทึกผลลัพธ์ ไม่ต้องติดตั้ง Jupyter)
 tests/                python -m unittest -v
