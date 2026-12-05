@@ -15,3 +15,9 @@ exports/
 
 # Jupyter
 .ipynb_checkpoints/
+
+# submission/: only the PDF/DOCX deliverables are tracked; the build script,
+# members.json, HTML/MD sources and charts stay local
+submission/*
+!submission/*.pdf
+!submission/*.docx
