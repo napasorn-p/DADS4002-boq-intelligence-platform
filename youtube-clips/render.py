@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 from pythainlp.tokenize import word_tokenize
 
 W, H, FPS, SR = 1080, 1920, 24, 22050
+VOICELESS = True
 FONT_DIR = "/usr/share/fonts/opentype/tlwg"
 
 def font(size, name="Sawasdee-Bold.otf"):
@@ -82,6 +83,22 @@ def music(total, seed):
     return out[: int(total * SR)]
 
 # ---------------- timing ----------------
+def blip(dur=0.12):
+    t = np.linspace(0, dur, int(SR * dur), False)
+    return 0.18 * np.sin(2 * np.pi * (900 + 1200 * t / dur) * t) * np.exp(-t * 25)
+
+def build_timeline_silent(ep, seconds):
+    """No voice-over: each line stays on screen for a reading time proportional to its length."""
+    intro, outro, gap = 2.5, 6.0, 0.3
+    budget = seconds - intro - outro - gap * len(ep["lines"])
+    weights = [max(len(l["text"]), 18) for l in ep["lines"]]
+    per = budget / sum(weights)
+    t = intro; tl = []
+    for l, w in zip(ep["lines"], weights):
+        d = w * per
+        tl.append({**l, "start": t, "end": t + d, "audio": np.zeros(int(d * SR))}); t += d + gap
+    return tl, min(len(l["text"]) / (w * per) for l, w in zip(ep["lines"], weights))
+
 def build_timeline(ep, seconds, tmp):
     intro, outro, gap = 2.5, 6.0, 0.35
     budget = seconds - intro - outro
@@ -104,11 +121,15 @@ def mix_audio(tl, seconds, seed):
     for s in tl:
         a = int(s["start"] * SR); e = min(n, a + len(s["audio"])); voice[a:e] += s["audio"][: e - a]
         if s.get("punch"):
+            pass
+        if VOICELESS:
+            b = blip(); a = int(s["start"] * SR); sfx[a:a + len(b)] += b[: n - a]
+        if s.get("punch"):
             b = boing(); a2 = int(s["end"] * SR) + 1000; e2 = min(n, a2 + len(b)); sfx[a2:e2] += b[: e2 - a2]
     bgm = music(seconds, seed)
     env = np.convolve(np.abs(voice), np.ones(2000) / 2000, mode="same")
     duck = 1 - 0.6 * np.clip(env * 12, 0, 1)
-    mix = voice * 1.0 + bgm * duck * 0.55 + sfx
+    mix = voice * 1.0 + bgm * duck * (0.9 if VOICELESS else 0.55) + sfx
     mix /= max(1.0, np.max(np.abs(mix)) / 0.95)
     return mix, voice
 
@@ -154,7 +175,7 @@ def render(ep, out_dir, seconds):
     os.makedirs(out_dir, exist_ok=True)
     tag = f"ep{int(ep['number']):03d}"
     with tempfile.TemporaryDirectory() as tmp:
-        tl, speed = build_timeline(ep, seconds, tmp)
+        tl, speed = build_timeline_silent(ep, seconds) if VOICELESS else build_timeline(ep, seconds, tmp)
         mix, voice = mix_audio(tl, seconds, ep["number"])
         wav = os.path.join(tmp, "mix.wav")
         with wave.open(wav, "w") as w:
@@ -163,7 +184,7 @@ def render(ep, out_dir, seconds):
         env = np.array([np.sqrt(np.mean(voice[i:i + hop] ** 2)) if i < len(voice) else 0 for i in range(0, int(seconds * SR), hop)])
         env = np.clip(env * 6, 0, 1)
         bgs = [grad(*b) for b in BGS]
-        tf, sf, bf, pf = font(78), font(64), font(110), font(150)
+        tf, sf, bf, pf = font(86 if VOICELESS else 78), font(64), font(110), font(150)
         out = os.path.join(out_dir, f"{tag}.mp4")
         ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                                "-r", str(FPS), "-i", "-", "-i", wav, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
@@ -192,7 +213,7 @@ def render(ep, out_dir, seconds):
             seg = tl[cur] if cur is not None else None
             talking_key = seg["who"] if seg and seg["start"] <= t < seg["end"] else None
             for key in CHARS:
-                robot(d, key, t, talking_key == key, env[min(fi, len(env) - 1)], seg is not None and seg["who"] == key)
+                robot(d, key, t, talking_key == key, (0.5 + 0.5 * abs(math.sin(t * 11)) if VOICELESS else env[min(fi, len(env) - 1)]), seg is not None and seg["who"] == key)
             if seg and t < outro_start:
                 if seg.get("pop") and t > seg["end"] - 0.2:
                     k = min(1, (t - seg["end"] + 0.2) / 0.25)
@@ -202,9 +223,9 @@ def render(ep, out_dir, seconds):
                 lines = wrap_cache[key][:4]
                 top = 1680 - len(lines) * 45
                 col = CHARS[seg["who"]]["color"]
-                d.rounded_rectangle([40, top - 70, W - 40, top + len(lines) * 92 + 10], 40, fill=(255, 255, 255), outline=col, width=12)
+                d.rounded_rectangle([40, top - 70, W - 40, top + len(lines) * 98 + 10], 40, fill=(255, 255, 255), outline=col, width=12)
                 for j, ln in enumerate(lines):
-                    d.text((W / 2, top + j * 92), ln, font=tf, fill=(30, 30, 50), anchor="mm")
+                    d.text((W / 2, top + j * 98), ln, font=tf, fill=(30, 30, 50), anchor="mm")
             if t >= outro_start:
                 d.rounded_rectangle([60, 380, W - 60, 720], 60, fill=(255, 60, 90), outline=(255, 255, 255), width=10)
                 pulse = 1 + 0.06 * math.sin(t * 8)
@@ -229,10 +250,12 @@ def render(ep, out_dir, seconds):
         with open(os.path.join(out_dir, f"{tag}_youtube.txt"), "w") as f:
             f.write(f"ชื่อคลิป:\n{ep['title']} | บิต & บีบี้ EP.{ep['number']}\n\nคำอธิบาย:\n{ep['description']}\n\n"
                     f"แท็ก:\n{', '.join(ep['tags'])}\n\n" + " ".join('#' + x.replace(' ', '') for x in ep['tags'][:5]) + "\n")
+        if VOICELESS: print(f"rendered {out} (no voice; fastest line needs reading {speed:.1f} chars/s, keep <= 14; lines end {tl[-1]['end']:.1f}s of {seconds}s)"); return out
         print(f"rendered {out} (tts speed {speed}, speech ends {tl[-1]['end']:.1f}s of {seconds}s)")
         return out
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("episode"); ap.add_argument("--out", default="output"); ap.add_argument("--seconds", type=float, default=105)
-    a = ap.parse_args()
+    ap.add_argument("--voice", action="store_true", help="add robot voice-over (default: no voice, music + subtitles only)")
+    a = ap.parse_args(); VOICELESS = not a.voice
     render(json.load(open(a.episode, encoding="utf-8")), a.out, a.seconds)
