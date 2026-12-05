@@ -16,5 +16,8 @@ exports/
 # Jupyter
 .ipynb_checkpoints/
 
-# submission files for Teams (names, student IDs, photos): never pushed
-submission/
+# submission/: only the PDF/DOCX deliverables are tracked; the build script,
+# members.json, HTML/MD sources and charts stay local
+submission/*
+!submission/*.pdf
+!submission/*.docx
