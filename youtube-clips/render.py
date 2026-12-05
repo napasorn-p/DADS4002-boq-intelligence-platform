@@ -218,9 +218,13 @@ def render(ep, out_dir, seconds):
             c = CHARS[key]; d.rounded_rectangle([x - 150, 260, x + 150, 560], 50, fill=c["color"], outline=(40, 40, 60), width=10)
             d.ellipse([x - 90, 340, x - 30, 400], fill=(30, 35, 60)); d.ellipse([x + 30, 340, x + 90, 400], fill=(30, 35, 60))
             d.rounded_rectangle([x - 60, 450, x + 60, 500], 20, fill=(255, 120, 140))
-        thumb_lines = wrap(ep.get("thumb", ep["title"]), font(100), 620, d)[:3]
+        tsz = 110
+        while True:
+            thumb_lines = wrap(ep.get("thumb", ep["title"]), font(tsz), 480, d)[:3]
+            if tsz <= 50 or max(d.textlength(l, font=font(tsz)) for l in thumb_lines) <= 480: break
+            tsz -= 6
         for j, ln in enumerate(thumb_lines):
-            d.text((640, 360 - (len(thumb_lines) - 1) * 55 + j * 110), ln, font=font(100), fill=(255, 255, 255), anchor="mm", stroke_width=12, stroke_fill=(40, 40, 60))
+            d.text((640, 360 - (len(thumb_lines) - 1) * tsz // 2 + j * tsz), ln, font=font(tsz), fill=(255, 255, 255), anchor="mm", stroke_width=12, stroke_fill=(40, 40, 60))
         th.save(os.path.join(out_dir, f"{tag}_thumbnail.png"))
         with open(os.path.join(out_dir, f"{tag}_youtube.txt"), "w") as f:
             f.write(f"ชื่อคลิป:\n{ep['title']} | บิต & บีบี้ EP.{ep['number']}\n\nคำอธิบาย:\n{ep['description']}\n\n"
