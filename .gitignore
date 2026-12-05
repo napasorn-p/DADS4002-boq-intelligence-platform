@@ -16,8 +16,9 @@ exports/
 # Jupyter
 .ipynb_checkpoints/
 
-# submission/: only responsibility.pdf and AI.pdf are tracked; the scripts, build script,
+# submission/: only responsibility.pdf, AI.pdf and the database ER picture are tracked; the scripts, build script,
 # members.json, HTML/MD sources and charts stay local
 submission/*
 !submission/15-4_Bar-B-Q_responsibility.pdf
 !submission/15-4_Bar-B-Q_AI.pdf
+!submission/15-4_Bar-B-Q_database.png
