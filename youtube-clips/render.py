@@ -143,7 +143,7 @@ def wrap(text, f, maxw, draw):
     words = word_tokenize(text, engine="newmm"); lines = [""]
     for w in words:
         trial = lines[-1] + w
-        if draw.textlength(trial, font=f) > maxw and lines[-1].strip():
+        if draw.textlength(trial, font=f) > maxw and lines[-1].strip() and any(ch.isalnum() for ch in w):
             lines.append(w.lstrip())
         else:
             lines[-1] = trial
@@ -191,6 +191,9 @@ def render(ep, out_dir, seconds):
                                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-t", str(seconds), "-shortest",
                                "-movflags", "+faststart", out], stdin=subprocess.PIPE)
         wrap_cache = {}
+        tsz = 64
+        while tsz > 30 and ImageDraw.Draw(Image.new("RGB", (1, 1))).textlength(ep["title"], font=font(tsz)) > W - 140: tsz -= 2
+        title_font = font(tsz)
         nframes = int(seconds * FPS)
         outro_start = max(tl[-1]["end"] + 0.6, seconds - 6)
         for fi in range(nframes):
@@ -205,8 +208,7 @@ def render(ep, out_dir, seconds):
             # title banner
             d.rounded_rectangle([40, 110, W - 40, 330], 50, fill=(255, 255, 255), outline=(40, 40, 60), width=8)
             d.text((W / 2, 175), f"บิต & บีบี้  EP.{ep['number']}", font=sf, fill=(255, 90, 120), anchor="mm")
-            for j, ln in enumerate(wrap(ep["title"], font(60), W - 160, d)[:2]):
-                d.text((W / 2, 250 + j * 62), ln, font=font(60), fill=(40, 40, 60), anchor="mm")
+            d.text((W / 2, 262), ep["title"], font=title_font, fill=(40, 40, 60), anchor="mm")
             if t < 2.5:  # intro pop
                 k = min(1, t / 0.4); sz = int(40 + 110 * k)
                 d.text((W / 2, 560), "เริ่มแล้ว!!", font=font(sz), fill=(255, 255, 255), anchor="mm", stroke_width=10, stroke_fill=(40, 40, 60))
