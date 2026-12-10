@@ -144,7 +144,14 @@ def draw_frame(ep, t, seconds, bgs, cache):
         # detail card, words revealed progressively
         if lt > 2.2:
             key = ("d", idx)
-            if key not in cache: cache[key] = wrap(f["detail"], font(60), W - 200, d)[:5]
+            if key not in cache:
+                mw = W - 200
+                lines = wrap(f["detail"], font(60), mw, d)
+                while len(lines) >= 2 and len(lines[-1].strip()) <= 6 and mw > W - 420:
+                    mw -= 30; cand = wrap(f["detail"], font(60), mw, d)
+                    if len(cand) > len(lines) + 1: break
+                    lines = cand
+                cache[key] = lines[:5]
             lines = cache[key]
             top = 1290; bh = 40 + len(lines) * 80
             a = ease((lt - 2.2) / 0.4)
