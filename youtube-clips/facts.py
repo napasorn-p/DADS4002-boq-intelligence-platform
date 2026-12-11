@@ -35,7 +35,8 @@ def emoji_img(ch, size):
         except OSError:
             ImageDraw.Draw(im).text((80, 80), "?", font=font(110), fill="white", anchor="mm")
         bbox = im.getbbox() or (0, 0, 160, 160)
-        _emoji_cache[key] = im.crop(bbox).resize((size, int(size * (bbox[3] - bbox[1]) / max(1, bbox[2] - bbox[0]))), Image.LANCZOS)
+        bw, bh = max(1, bbox[2] - bbox[0]), max(1, bbox[3] - bbox[1]); sc = size / max(bw, bh)
+        _emoji_cache[key] = im.crop(bbox).resize((max(1, int(bw * sc)), max(1, int(bh * sc))), Image.LANCZOS)
     return _emoji_cache[key]
 
 def grad(c1, c2):
