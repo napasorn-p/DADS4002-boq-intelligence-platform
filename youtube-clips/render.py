@@ -140,14 +140,21 @@ def grad(c1, c2):
     return Image.fromarray(np.repeat(arr, W, axis=1), "RGB")
 
 def wrap(text, f, maxw, draw):
-    words = word_tokenize(text, engine="newmm"); lines = [""]
+    raw = word_tokenize(text, engine="newmm"); words = []
+    i = 0
+    while i < len(raw):  # keep numbers glued to the following unit word ("1 เมตร", "2,000 ปี")
+        w = raw[i]
+        if w.strip().replace(",", "").replace(".", "").isdigit() and i + 2 < len(raw) and raw[i + 1] == " ":
+            w = w + " " + raw[i + 2]; i += 2
+        words.append(w); i += 1
+    lines = [""]
     for w in words:
         trial = lines[-1] + w
         if draw.textlength(trial, font=f) > maxw and lines[-1].strip() and any(ch.isalnum() for ch in w):
             lines.append(w.lstrip())
         else:
             lines[-1] = trial
-    return [l for l in lines if l.strip()]
+    return [l.strip() for l in lines if l.strip()]
 
 def robot(d, key, t, talking, amp, active):
     c = CHARS[key]; x = c["x"]; base = 960

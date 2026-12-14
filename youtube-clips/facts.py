@@ -134,7 +134,7 @@ def draw_frame(ep, t, seconds, bgs, cache):
                 sz = 92
                 while True:
                     lines = wrap(f["headline"], font(sz), W - 180, d)
-                    orphan = len(lines) >= 2 and len(lines[-1].strip()) <= 4
+                    orphan = len(lines) >= 2 and len(lines[-1].strip()) <= 7
                     if (len(lines) <= 2 and not orphan) or sz <= 56: break
                     sz -= 6
                 cache[key] = (lines[:3], sz)
