@@ -26,3 +26,9 @@ python3 facts.py facts/ep001.json --out output   # -> output/facts001.mp4, facts
 ```
 
 เขียนตอนใหม่: คัดลอก `facts/ep001.json` — 5 ข้อ, `headline` ≤ ~30 ตัวอักษร, `detail` ≤ ~110 ตัวอักษร, `emoji` 1 ตัวต่อข้อ, ข้อที่ว้าวที่สุดไว้ท้ายสุดและอ้างใน `hook`. **ต้องเป็นข้อเท็จจริงที่ตรวจสอบได้เท่านั้น** หลีกเลี่ยงตัวเลขที่ไม่แน่ใจหรือ "ตำนานยอดนิยม" ที่ถูกหักล้างแล้ว
+
+## อัปโหลดขึ้น YouTube อัตโนมัติ
+
+ตั้งค่าครั้งเดียวตาม [YOUTUBE_SETUP.md](YOUTUBE_SETUP.md) แล้วรัน
+`python3 upload.py facts/epNNN.json --out output`
+สคริปต์จะอัปโหลดคลิปเป็น Private ใส่ภาพปก และบันทึกลง `facts/uploaded.json` เพื่อกันอัปโหลดซ้ำ
